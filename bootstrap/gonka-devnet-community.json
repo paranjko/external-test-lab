@@ -2,44 +2,20 @@
   "$schema": "https://gonka-dev.net/v1.bootstrap.schema.json",
   "chain_id": "gonka-devnet-community",
   "genesis": {
-    "sha256": "93c32ec403d59af6337c0d79c3ee16010c99394f8ecd9aee4fc72a898f64a9a6"
+    "sha256": "30a1bb1732543d54ba418ed50e5bd47bd36c2e162fa44217c323c53eb8399bb2"
   },
   "seeds": [
     {
-      "node_id": "a78baa4988a9be991685080df4c232b1fdbe60ac",
+      "node_id": "7d6d21cb94c069e595a7b940a2a0c5221c6c8387",
       "rpc": "https://node0.gonka-dev.net/chain-rpc",
       "p2p": "tcp://node0.gonka-dev.net:5000",
       "api": "https://node0.gonka-dev.net"
     },
     {
-      "node_id": "0c1a80e2505c3415586429d66a05f637dc91faa5",
-      "rpc": "https://node1.gonka-dev.net/chain-rpc",
-      "p2p": "tcp://node1.gonka-dev.net:5000",
-      "api": "https://node1.gonka-dev.net"
-    },
-    {
-      "node_id": "1c62708ec56fe02d52c3ecedd388ebcc9ace55b4",
-      "rpc": "https://node4.gonka-dev.net/chain-rpc",
-      "p2p": "tcp://node4.gonka-dev.net:5000",
-      "api": "https://node4.gonka-dev.net"
-    },
-    {
-      "node_id": "bf02a1d152e42778fdc2d73a1d6e7437da9a3db3",
-      "rpc": "https://node5.gonka-dev.net/chain-rpc",
-      "p2p": "tcp://node5.gonka-dev.net:5000",
-      "api": "https://node5.gonka-dev.net"
-    },
-    {
-      "node_id": "b8be91be35b7396ec09aed41ab599c52721e1a42",
-      "rpc": "https://node6.gonka-dev.net/chain-rpc",
-      "p2p": "tcp://node6.gonka-dev.net:5000",
-      "api": "https://node6.gonka-dev.net"
-    },
-    {
-      "node_id": "d38fe39dc01371b4b8f870d2747bb3547e1fd7d6",
-      "rpc": "https://node8.gonka-dev.net/chain-rpc",
-      "p2p": "tcp://node8.gonka-dev.net:5000",
-      "api": "https://node8.gonka-dev.net"
+      "node_id": "a7b63dfdf4ff16fa09c9dd74356f6accd753c135",
+      "rpc": "https://node11.gonka-dev.net/chain-rpc",
+      "p2p": "tcp://node11.gonka-dev.net:5000",
+      "api": "https://node11.gonka-dev.net"
     }
   ],
   "brokers": [
@@ -168,12 +144,12 @@
       }
     },
     "model": {
-      "id": "Qwen/Qwen3-0.6B",
-      "revision": "c1899de289a04d12100db370d81485cdf75e47ca",
-      "context_length": 2048,
-      "max_num_seqs": 64,
-      "gpu_memory_utilization": 0.85,
-      "dtype": "auto",
+      "id": "Qwen/Qwen2.5-7B-Instruct",
+      "revision": "a09a35458c702b33eeacc393d103063234e8bc28",
+      "context_length": 4096,
+      "max_num_seqs": 32,
+      "gpu_memory_utilization": 0.92,
+      "dtype": "bfloat16",
       "tensor_parallel_size": 1
     }
   }

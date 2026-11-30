@@ -1,4 +1,4 @@
-"""Chain poller: reads public node RPC and LCD and exposes Prometheus metrics on :9800.
+"""Chain poller: reads public node RPC, LCD and DevShard stats and exposes Prometheus metrics on :9800.
 
 It needs no access to the hosts: every request is a GET to a published endpoint."""
 
@@ -86,6 +86,29 @@ gw_hosts = G("gdc_chain_gateway_hosts", "Gateway hosts", ["gateway", "state"])
 gw_runtimes = G("gdc_chain_gateway_runtimes", "Gateway runtimes", ["gateway"])
 gw_inflight = G("gdc_chain_gateway_in_flight_requests", "Requests in flight", ["gateway"])
 gw_limit = G("gdc_chain_gateway_max_concurrent_requests", "Effective concurrent request limit", ["gateway"])
+
+esc_open = G("gdc_chain_escrows_open", "Escrows created and not settled", ["creator"])
+esc_locked = G("gdc_chain_escrow_locked_ngonka", "Amount held in unsettled escrows", ["creator"])
+esc_recent = G("gdc_chain_escrows_created_recent", "Escrows created within the window", ["creator", "window"])
+esc_settled = G("gdc_chain_escrows_settled", "Settled escrows", ["creator"])
+esc_payout = G("gdc_chain_escrow_payout_ngonka", "Payout to hosts over all settlements", ["creator"])
+esc_fees = G("gdc_chain_escrow_fees_ngonka", "Nonce fees over all settlements", ["creator"])
+esc_nonces = G("gdc_chain_escrow_settled_nonces", "Nonces paid over all settlements: fees / fee_per_nonce", ["creator"])
+creator_balance = G("gdc_chain_escrow_creator_balance_ngonka", "Wallet balance of an allowed escrow creator", ["creator"])
+
+ds_up = G("gdc_devshard_stats_up", "DevShard stats of the host answer", ["host"])
+ds_healthz = G("gdc_devshard_healthz_up", "DevShard healthz of the host answers 200", ["host"])
+ds_clock = G("gdc_devshard_clock_offset_seconds", "Host clock minus poller clock, from x-server-send-ns", ["host"])
+ds_info = G("gdc_devshard_info", "DevShard versions of the host", ["host", "protocol_version", "binary_version"])
+ds_epoch = G("gdc_devshard_current_epoch", "Current epoch the host reports", ["host"])
+ds_escrows = G("gdc_devshard_active_escrows", "Active escrows of the host", ["host"])
+ds_rpc = G("gdc_devshard_rpc_requests", "Peer RPC requests to the host in the current minute", ["host", "endpoint", "zone", "result"])
+ds_escrow_rpc = G("gdc_devshard_escrow_rpc_requests", "Peer RPC requests per escrow in the current minute", ["host", "escrow_id", "result"])
+ds_nonce = G("gdc_devshard_escrow_nonce", "Latest nonce of the escrow", ["host", "escrow_id", "epoch"])
+ds_slot = G("gdc_devshard_escrow_slot", "host_stats of each slot the host holds in the escrow", ["host", "escrow_id", "slot", "stat"])
+ds_validations = G("gdc_devshard_escrow_validations", "Validation totals of the escrow on the host", ["host", "escrow_id", "state"])
+DS_STATE = (ds_info, ds_epoch, ds_escrows, ds_rpc, ds_escrow_rpc)
+DS_ESCROW = (ds_nonce, ds_slot, ds_validations)
 
 task_ok = G("gdc_chain_poller_last_success_timestamp", "Last successful task run", ["task"])
 task_err = Counter("gdc_chain_poller_errors", "Task errors", ["task"])
@@ -223,6 +246,12 @@ def poll_node(node):
             pass
     except Exception as e:
         rpc_up.labels(node).set(0)
+        # an unreachable node must not keep its last height and peers on the board
+        for g in (rpc_latency, node_height, node_block_ts, node_catching_up, node_earliest, node_vp, node_peers):
+            if (node,) in g._metrics:
+                g.remove(node)
+        if node in PREV_INFO:
+            node_info.remove(node, *PREV_INFO.pop(node))
         log.debug("node %s: %s", node, e)
 
 
@@ -352,26 +381,39 @@ def task_chain():
     mark("chain")
 
 
+def gateway_down(name):
+    gw_up.labels(name).set(0)
+    gw_working.labels(name).set(0)
+    drop_series((gw_devshards, gw_error, gw_avail, gw_hosts, gw_runtimes, gw_inflight, gw_limit), name)
+
+
 def poll_gateway(name, url):
     try:
         r = S.get(url, timeout=TIMEOUT)
         st = r.json()
     except Exception:
-        gw_up.labels(name).set(0)
+        gateway_down(name)
         return
     try:
         apply_gateway_status(name, st)
     except Exception as e:
-        gw_up.labels(name).set(0)
+        gateway_down(name)
         log.debug("gateway %s: %s", name, e)
+
+
+def drop_series(gauges, name):
+    for g in gauges:
+        for labels in [m for m in list(g._metrics) if m[0] == name]:
+            g.remove(*labels)
 
 
 def apply_gateway_status(name, st):
     gw_up.labels(name).set(1)
-    for g in (gw_devshards, gw_error):
-        for labels in [m for m in list(g._metrics) if m[0] == name]:
-            g.remove(*labels)
+    drop_series((gw_devshards, gw_error, gw_avail, gw_hosts, gw_runtimes, gw_inflight, gw_limit), name)
     phases = {}
+    if "devshards" not in st and st.get("escrow_id"):
+        # v4 gateways report their single escrow instead of a devshard list
+        phases[st.get("phase") or "unknown"] = 1
     for d in st.get("devshards") or []:
         ph = d.get("phase") or "unknown"
         phases[ph] = phases.get(ph, 0) + 1
@@ -382,19 +424,201 @@ def apply_gateway_status(name, st):
     if err:
         kind = err.get("type") if isinstance(err, dict) else err
         gw_error.labels(name, str(kind or "error")).set(1)
-    cap, lim = st.get("capacity") or {}, st.get("limiter") or {}
-    gw_avail.labels(name).set(float(cap.get("available_percent", 0) or 0))
-    gw_hosts.labels(name, "available").set(int(cap.get("available_host_count", 0) or 0))
-    gw_hosts.labels(name, "unavailable").set(int(cap.get("unavailable_host_count", 0) or 0))
-    gw_runtimes.labels(name).set(int(st.get("runtimes", 0) or 0))
-    gw_inflight.labels(name).set(int(lim.get("in_flight_requests", 0) or 0))
-    gw_limit.labels(name).set(int(lim.get("effective_max_concurrent_requests", 0) or 0))
+    cap, lim = st.get("capacity"), st.get("limiter")
+    if isinstance(cap, dict):
+        gw_avail.labels(name).set(float(cap.get("available_percent", 0) or 0))
+        gw_hosts.labels(name, "available").set(int(cap.get("available_host_count", 0) or 0))
+        gw_hosts.labels(name, "unavailable").set(int(cap.get("unavailable_host_count", 0) or 0))
+    if "runtimes" in st:
+        gw_runtimes.labels(name).set(int(st.get("runtimes") or 0))
+    if isinstance(lim, dict):
+        gw_inflight.labels(name).set(int(lim.get("in_flight_requests", 0) or 0))
+        gw_limit.labels(name).set(int(lim.get("effective_max_concurrent_requests", 0) or 0))
 
 
 def task_gateway():
     for name, url in (CFG.get("gateways") or {}).items():
         poll_gateway(name, url)
     mark("gateway")
+
+
+# DevShard read checks on the public edge of each Host. RPC counts cover only the current minute.
+DS = {}
+
+
+def poll_devshard(host):
+    base = f"{NODES[host]}/devshard"
+    try:
+        shards, rpcs = get(f"{base}/stats/shards"), get(f"{base}/stats/rpc")
+        apply_devshard_stats(host, shards, rpcs)
+    except Exception as e:
+        ds_up.labels(host).set(0)
+        drop_series(DS_STATE + DS_ESCROW, host)
+        DS.pop(host, None)
+        log.debug("devshard %s: %s", host, e)
+        if isinstance(e, (requests.ConnectionError, requests.Timeout)):
+            # an unreachable host would time out on every probe below
+            ds_healthz.labels(host).set(0)
+            drop_series((ds_clock,), host)
+            return
+    version = (DS.get(host) or {}).get("version") or "v6"
+    try:
+        ds_healthz.labels(host).set(1 if S.get(f"{base}/{version}/healthz", timeout=TIMEOUT).status_code == 200 else 0)
+    except Exception:
+        ds_healthz.labels(host).set(0)
+    try:
+        t0 = time.time_ns()
+        r = S.get(f"{base}/{version}/clock", timeout=TIMEOUT)
+        r.raise_for_status()
+        sent = int(r.headers["x-server-send-ns"])
+        ds_clock.labels(host).set((sent - (t0 + time.time_ns()) / 2) / 1e9)
+    except Exception:
+        drop_series((ds_clock,), host)
+
+
+def apply_devshard_stats(host, shards, rpcs):
+    ds_up.labels(host).set(1)
+    drop_series(DS_STATE, host)
+    version = shards.get("protocol_version") or rpcs.get("protocol_version") or "v6"
+    DS[host] = {"version": version, "address": rpcs.get("host_address"), "escrows": shards.get("active_escrows") or []}
+    ds_info.labels(host, version, shards.get("binary_version") or rpcs.get("binary_version") or "?").set(1)
+    ds_epoch.labels(host).set(int(shards.get("current_epoch_id") or 0))
+    ds_escrows.labels(host).set(len(DS[host]["escrows"]))
+    for e in (rpcs.get("host") or {}).get("endpoints") or []:
+        for result in ("requests", "banned"):
+            ds_rpc.labels(host, e.get("endpoint") or "?", e.get("zone") or "?", result).set(int(e.get(result) or 0))
+    for s in rpcs.get("shards") or []:
+        for result in ("requests", "banned"):
+            ds_escrow_rpc.labels(host, str(s.get("escrow_id")), result).set(int(s.get(result) or 0))
+
+
+def apply_devshard_escrow(host, address, eid, esc):
+    ds_nonce.labels(host, eid, str(esc.get("epoch_id", ""))).set(int(esc.get("nonce") or 0))
+    own = {str(g.get("SlotID")) for g in esc.get("group") or []
+           if address and g.get("ValidatorAddress") == address and g.get("SlotID") is not None}
+    for slot, stats in (esc.get("host_stats") or {}).items():
+        if slot in own:
+            for stat in ("missed", "invalid", "cost", "required_validations", "completed_validations"):
+                ds_slot.labels(host, eid, slot, stat).set(int(stats.get(stat) or 0))
+    totals = (esc.get("validation_observability") or {}).get("totals") or {}
+    for state in ("required", "completed"):
+        ds_validations.labels(host, eid, state).set(int(totals.get(f"{state}_validations") or 0))
+
+
+def poll_devshard_escrows(host):
+    state = DS.get(host)
+    if not state:
+        drop_series(DS_ESCROW, host)
+        return
+    found = []
+    for eid in state["escrows"]:
+        try:
+            found.append((str(eid), get(f"{NODES[host]}/devshard/stats/shards/{eid}")))
+        except Exception as e:
+            log.debug("devshard %s escrow %s: %s", host, eid, e)
+    drop_series(DS_ESCROW, host)
+    for eid, esc in found:
+        try:
+            apply_devshard_escrow(host, state["address"], eid, esc)
+        except Exception as e:
+            log.warning("devshard %s escrow %s: %s", host, eid, e)
+
+
+def task_devshard():
+    if NODES:
+        with ThreadPoolExecutor(max_workers=len(NODES)) as ex:
+            list(ex.map(poll_devshard, NODES))
+    mark("devshard")
+
+
+def task_devshard_escrows():
+    if NODES:
+        with ThreadPoolExecutor(max_workers=len(NODES)) as ex:
+            list(ex.map(poll_devshard_escrows, NODES))
+    mark("devshard_escrows")
+
+
+CREATORS = {addr: name for name, addr in (CFG.get("escrow_creators") or {}).items()}
+# Creations, settlements and block times never change: each is read once and kept.
+CREATED, SETTLED, BLOCK_TIME = {}, {}, {}
+
+
+def creator_name(addr):
+    return CREATORS.get(addr) or (addr[-6:] if addr else "unknown")
+
+
+def new_events(src, kind, known, per_page=100):
+    """Events of kind newest first, read until a page reaches an already known escrow."""
+    out = []
+    for page in range(1, 1000):
+        res = rpc(src, "tx_search", query=f'"{kind}.escrow_id EXISTS"', page=page, per_page=per_page, order_by='"desc"')
+        hit = False
+        for tx in res.get("txs", []):
+            for ev in tx["tx_result"].get("events", []):
+                if ev.get("type") != kind:
+                    continue
+                attrs = {a["key"]: a.get("value", "") for a in ev.get("attributes", [])}
+                if attrs.get("escrow_id") in known:
+                    hit = True
+                    continue
+                attrs["height"] = int(tx["height"])
+                out.append(attrs)
+        if hit or page * per_page >= int(res.get("total_count", 0)):
+            return out
+    return out
+
+
+def block_time(src, height):
+    if height not in BLOCK_TIME:
+        BLOCK_TIME[height] = parse_ts(rpc(src, "block", height=height)["block"]["header"]["time"])
+    return BLOCK_TIME[height]
+
+
+def task_escrow():
+    src = chain_node()
+    params = lcd(src, "productscience/inference/inference/params")["params"].get("devshard_escrow_params", {})
+    for addr in params.get("allowed_creator_addresses", []):
+        coins = lcd(src, f"cosmos/bank/v1beta1/balances/{addr}").get("balances", [])
+        creator_balance.labels(creator_name(addr)).set(sum(int(c["amount"]) for c in coins if c.get("denom") == "ngonka"))
+
+    for ev in new_events(src, "devshard_escrow_created", CREATED):
+        CREATED[ev["escrow_id"]] = (creator_name(ev.get("creator", "")), int(ev.get("amount", 0) or 0), ev["height"])
+    for ev in new_events(src, "devshard_escrow_settled", SETTLED):
+        e = lcd(src, f"productscience/inference/inference/devshard_escrow/{ev['escrow_id']}").get("escrow") or {}
+        fees, fee = int(ev.get("fees", 0) or 0), int(e.get("fee_per_nonce") or params.get("fee_per_nonce") or 0)
+        SETTLED[ev["escrow_id"]] = (creator_name(e.get("creator") or ev.get("settler", "")),
+                                    int(ev.get("total_payout", 0) or 0), fees, fees // fee if fee else 0)
+
+    opened, locked, recent = {}, {}, {}
+    for eid, (who, amount, _) in CREATED.items():
+        if eid not in SETTLED:
+            opened[who] = opened.get(who, 0) + 1
+            locked[who] = locked.get(who, 0) + amount
+    now = time.time()
+    for who, _, height in sorted(CREATED.values(), key=lambda c: -c[2]):
+        age = now - block_time(src, height)
+        if age > 86400:
+            break
+        for window, seconds in (("1h", 3600), ("24h", 86400)):
+            if age <= seconds:
+                recent[(who, window)] = recent.get((who, window), 0) + 1
+    sums = {}
+    for who, payout, fees, nonces in SETTLED.values():
+        row = sums.setdefault(who, [0, 0, 0, 0])
+        for i, v in enumerate((1, payout, fees, nonces)):
+            row[i] += v
+
+    for g in (esc_open, esc_locked, esc_recent, esc_settled, esc_payout, esc_fees, esc_nonces):
+        g.clear()
+    for who in opened:
+        esc_open.labels(who).set(opened[who]); esc_locked.labels(who).set(locked[who])
+    for who in {w for w, _, _ in CREATED.values()}:
+        for window in ("1h", "24h"):
+            esc_recent.labels(who, window).set(recent.get((who, window), 0))
+    for who, (n, payout, fees, nonces) in sums.items():
+        esc_settled.labels(who).set(n); esc_payout.labels(who).set(payout)
+        esc_fees.labels(who).set(fees); esc_nonces.labels(who).set(nonces)
+    mark("escrow")
 
 
 def task_slow():
@@ -426,7 +650,9 @@ def task_slow():
 
 TASKS = [("slow", task_slow, IV["slow"]), ("nodes", task_nodes, IV["nodes"]),
          ("chain", task_chain, IV["chain"]), ("gateway", task_gateway, IV["chain"]),
-         ("blocks", task_blocks, IV["blocks"])]
+         ("blocks", task_blocks, IV["blocks"]), ("escrow", task_escrow, IV.get("escrow", 120)),
+         ("devshard", task_devshard, IV.get("devshard", 15)),
+         ("devshard_escrows", task_devshard_escrows, IV.get("devshard_escrows", 60))]
 
 
 def main():

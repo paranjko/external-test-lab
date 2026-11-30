@@ -116,10 +116,10 @@
         "uid": "prometheus"
       },
       "type": "stat",
-      "title": "Requests served",
+      "title": "Requests per minute",
       "gridPos": {
         "h": 4,
-        "w": 4,
+        "w": 8,
         "x": 4,
         "y": 1
       },
@@ -138,7 +138,8 @@
             ]
           },
           "unit": "none",
-          "noValue": "the gateway has counted no request yet"
+          "noValue": "the gateway was not scraped",
+          "decimals": 1
         },
         "overrides": []
       },
@@ -159,12 +160,13 @@
       },
       "targets": [
         {
-          "expr": "sum by (gateway) (devshard_gateway_requests_total)",
+          "expr": "sum by (gateway) (rate(devshard_gateway_requests_total[15m])) * 60",
           "refId": "A",
-          "instant": true
+          "instant": true,
+          "legendFormat": "{{gateway}}"
         }
       ],
-      "description": "Chat requests each gateway has counted since it started, by user-visible outcome. A cache hit counts here without a routed completion; separate A/B values must not be added by a proxy scrape."
+      "description": "Chat requests per minute each gateway handled over the last fifteen minutes, every outcome counted."
     },
     {
       "id": 53,
@@ -176,9 +178,9 @@
       "title": "Requests in flight",
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 8,
-        "y": 1
+        "w": 12,
+        "x": 0,
+        "y": 5
       },
       "fieldConfig": {
         "defaults": {
@@ -195,7 +197,7 @@
             ]
           },
           "unit": "none",
-          "noValue": "the gateway limiter was not scraped"
+          "noValue": "no gateway has an active DevShard"
         },
         "overrides": []
       },
@@ -216,12 +218,13 @@
       },
       "targets": [
         {
-          "expr": "sum by (gateway) (devshard_gateway_inflight_requests)",
+          "expr": "sum by (gateway) (devshard_gateway_inflight_requests) and on (gateway) (max by (gateway) (gdc_chain_gateway_working) == 1)",
           "refId": "A",
-          "instant": true
+          "instant": true,
+          "legendFormat": "{{gateway}}"
         }
       ],
-      "description": "A zero is a measured idle gateway. Separate values preserve which limiter was scraped; empty means no gateway limiter was scraped."
+      "description": "Requests each active gateway is serving right now. Gateways without an active DevShard are hidden."
     },
     {
       "id": 54,
@@ -230,10 +233,10 @@
         "uid": "prometheus"
       },
       "type": "stat",
-      "title": "Traffic ready",
+      "title": "Success rate (15m)",
       "gridPos": {
         "h": 4,
-        "w": 4,
+        "w": 8,
         "x": 12,
         "y": 1
       },
@@ -246,18 +249,29 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "red",
                 "value": null
+              },
+              {
+                "color": "orange",
+                "value": 90
+              },
+              {
+                "color": "green",
+                "value": 99
               }
             ]
           },
-          "unit": "none",
-          "noValue": "the readiness probe is missing or stale; this value would be a frozen snapshot"
+          "unit": "percent",
+          "min": 0,
+          "max": 100,
+          "noValue": "no gateway received a request in fifteen minutes",
+          "decimals": 1
         },
         "overrides": []
       },
       "options": {
-        "colorMode": "none",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
@@ -273,12 +287,13 @@
       },
       "targets": [
         {
-          "expr": "max(gdc_gateway_readiness_state{state=\"TRAFFIC_READY\"}) and on() (time() - max(gdc_gateway_readiness_observed_timestamp_seconds) < 30)",
+          "expr": "100 * sum by (gateway) (rate(devshard_gateway_requests_total{outcome=\"success\"}[15m])) / (sum by (gateway) (rate(devshard_gateway_requests_total[15m])) > 0)",
           "refId": "A",
-          "instant": true
+          "instant": true,
+          "legendFormat": "{{gateway}}"
         }
       ],
-      "description": "One when a verified routed completion is currently available. Gated on the age of the probe observation, so a stopped probe stops the tile instead of freezing it."
+      "description": "Share of requests each gateway answered successfully over fifteen minutes. Empty for a gateway with no requests."
     },
     {
       "id": 55,
@@ -290,9 +305,9 @@
       "title": "Capacity available",
       "gridPos": {
         "h": 4,
-        "w": 4,
-        "x": 16,
-        "y": 1
+        "w": 12,
+        "x": 12,
+        "y": 5
       },
       "fieldConfig": {
         "defaults": {
@@ -303,18 +318,28 @@
             "mode": "absolute",
             "steps": [
               {
-                "color": "green",
+                "color": "red",
                 "value": null
+              },
+              {
+                "color": "orange",
+                "value": 50
+              },
+              {
+                "color": "green",
+                "value": 90
               }
             ]
           },
           "unit": "percent",
-          "noValue": "the gateway was not scraped"
+          "min": 0,
+          "max": 100,
+          "noValue": "no gateway has an active DevShard"
         },
         "overrides": []
       },
       "options": {
-        "colorMode": "none",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
@@ -330,12 +355,13 @@
       },
       "targets": [
         {
-          "expr": "max by (gateway) (devshard_gateway_capacity_scale) * 100",
+          "expr": "max by (gateway) (devshard_gateway_capacity_scale) * 100 and on (gateway) (max by (gateway) (gdc_chain_gateway_working) == 1)",
           "refId": "A",
-          "instant": true
+          "instant": true,
+          "legendFormat": "{{gateway}}"
         }
       ],
-      "description": "Share of baseline capacity each gateway can currently route to. Separate values preserve a degraded A/B target; empty means that gateway was not scraped."
+      "description": "Share of baseline capacity each active gateway can route to. Gateways without an active DevShard are hidden."
     },
     {
       "id": 56,
@@ -403,7 +429,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 5
+        "y": 9
       },
       "panels": []
     },
@@ -416,10 +442,10 @@
       "type": "timeseries",
       "title": "Request rate by gateway and outcome",
       "gridPos": {
-        "h": 8,
-        "w": 12,
+        "h": 10,
+        "w": 24,
         "x": 0,
-        "y": 6
+        "y": 10
       },
       "fieldConfig": {
         "defaults": {
@@ -499,12 +525,12 @@
         "uid": "prometheus"
       },
       "type": "timeseries",
-      "title": "Attempts started by role",
+      "title": "Attempts by gateway and role",
       "gridPos": {
-        "h": 8,
-        "w": 4,
-        "x": 12,
-        "y": 6
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 20
       },
       "fieldConfig": {
         "defaults": {
@@ -557,7 +583,8 @@
       "options": {
         "legend": {
           "calcs": [
-            "lastNotNull"
+            "lastNotNull",
+            "max"
           ],
           "displayMode": "table",
           "placement": "bottom",
@@ -570,12 +597,98 @@
       },
       "targets": [
         {
-          "expr": "sum by (role) (rate(devshard_gateway_attempts_started_total[1h]))",
+          "expr": "sum by (gateway, role) (rate(devshard_gateway_attempts_started_total[5m]))",
           "refId": "A",
-          "legendFormat": "{{role}}"
+          "legendFormat": "{{gateway}} · {{role}}"
         }
       ],
-      "description": "Attempts the gateway started per second, by the role it gave the executor. Averaged over an hour because attempts arrive in bursts."
+      "description": "Attempts each gateway started per second over five minutes. Primary attempts follow requests one to one; secondary ones are extra attempts the gateway starts on another executor."
+    },
+    {
+      "id": 65,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "timeseries",
+      "title": "Secondary attempts by reason",
+      "gridPos": {
+        "h": 9,
+        "w": 24,
+        "x": 0,
+        "y": 29
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "reqps",
+          "noValue": "no gateway started a secondary attempt in five minutes"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (gateway, reason) (rate(devshard_gateway_attempts_started_total{role=~\"secondary|extra\"}[5m])) > 0",
+          "refId": "A",
+          "legendFormat": "{{gateway}} · {{reason}}"
+        }
+      ],
+      "description": "Why each gateway started a second attempt: a speedup or A/B sample it planned, or a primary that looked slow, suspicious or failed. Gateways that start none are not drawn."
     },
     {
       "id": 57,
@@ -584,12 +697,12 @@
         "uid": "prometheus"
       },
       "type": "stat",
-      "title": "Public route entries",
+      "title": "Failed requests (15m)",
       "gridPos": {
-        "h": 4,
-        "w": 4,
+        "h": 8,
+        "w": 8,
         "x": 16,
-        "y": 6
+        "y": 38
       },
       "fieldConfig": {
         "defaults": {
@@ -606,7 +719,8 @@
             ]
           },
           "unit": "none",
-          "noValue": "no public route counter was scraped"
+          "noValue": "no request failed in fifteen minutes",
+          "decimals": 0
         },
         "overrides": []
       },
@@ -627,12 +741,13 @@
       },
       "targets": [
         {
-          "expr": "sum by (route) (gdc_gateway_route_requests_total)",
+          "expr": "sum by (reason) (increase(devshard_gateway_requests_total{outcome!=\"success\"}[15m]))",
           "refId": "A",
-          "instant": true
+          "instant": true,
+          "legendFormat": "{{reason}}"
         }
       ],
-      "description": "Requests accepted by the public stable, A and B entry routes. These edge counters prove entrypoint movement only and must not be added to native gateway request counters."
+      "description": "Requests the gateways failed in fifteen minutes, by reason."
     },
     {
       "id": 63,
@@ -644,9 +759,9 @@
       "title": "Requests by gateway, model and outcome",
       "gridPos": {
         "h": 8,
-        "w": 12,
+        "w": 24,
         "x": 0,
-        "y": 14
+        "y": 46
       },
       "fieldConfig": {
         "defaults": {
@@ -710,9 +825,9 @@
       "title": "Current model executors",
       "gridPos": {
         "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 14
+        "w": 16,
+        "x": 0,
+        "y": 38
       },
       "fieldConfig": {
         "defaults": {
@@ -773,7 +888,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 22
+        "y": 54
       },
       "panels": []
     },
@@ -789,7 +904,7 @@
         "h": 7,
         "w": 8,
         "x": 0,
-        "y": 23
+        "y": 55
       },
       "fieldConfig": {
         "defaults": {
@@ -874,7 +989,7 @@
         "h": 7,
         "w": 8,
         "x": 8,
-        "y": 23
+        "y": 55
       },
       "fieldConfig": {
         "defaults": {
@@ -959,7 +1074,7 @@
         "h": 7,
         "w": 8,
         "x": 16,
-        "y": 23
+        "y": 55
       },
       "fieldConfig": {
         "defaults": {
@@ -1044,7 +1159,7 @@
         "h": 8,
         "w": 8,
         "x": 0,
-        "y": 30
+        "y": 62
       },
       "fieldConfig": {
         "defaults": {
@@ -1108,7 +1223,7 @@
         "h": 8,
         "w": 8,
         "x": 8,
-        "y": 30
+        "y": 62
       },
       "fieldConfig": {
         "defaults": {
@@ -1173,7 +1288,7 @@
         "h": 8,
         "w": 8,
         "x": 16,
-        "y": 30
+        "y": 62
       },
       "fieldConfig": {
         "defaults": {
@@ -1219,7 +1334,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 38
+        "y": 70
       },
       "panels": []
     },
@@ -1235,7 +1350,7 @@
         "h": 7,
         "w": 8,
         "x": 0,
-        "y": 39
+        "y": 71
       },
       "fieldConfig": {
         "defaults": {
@@ -1303,12 +1418,12 @@
         {
           "expr": "devshard_gateway_capacity_total_weight",
           "refId": "A",
-          "legendFormat": "effective"
+          "legendFormat": "{{gateway}} effective"
         },
         {
           "expr": "devshard_gateway_capacity_baseline_weight",
           "refId": "B",
-          "legendFormat": "baseline"
+          "legendFormat": "{{gateway}} baseline"
         }
       ],
       "description": "Both weights carry the same labels, so joining them with or showed only the effective one."
@@ -1325,7 +1440,7 @@
         "h": 7,
         "w": 8,
         "x": 8,
-        "y": 39
+        "y": 71
       },
       "fieldConfig": {
         "defaults": {
@@ -1410,7 +1525,7 @@
         "h": 7,
         "w": 8,
         "x": 16,
-        "y": 39
+        "y": 71
       },
       "fieldConfig": {
         "defaults": {
@@ -1495,7 +1610,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 46
+        "y": 78
       },
       "fieldConfig": {
         "defaults": {
@@ -1580,7 +1695,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 46
+        "y": 78
       },
       "fieldConfig": {
         "defaults": {
@@ -1662,7 +1777,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 54
+        "y": 86
       },
       "panels": []
     },
@@ -1678,7 +1793,7 @@
         "h": 4,
         "w": 4,
         "x": 0,
-        "y": 55
+        "y": 87
       },
       "fieldConfig": {
         "defaults": {
@@ -1743,7 +1858,7 @@
         "h": 4,
         "w": 4,
         "x": 4,
-        "y": 55
+        "y": 87
       },
       "fieldConfig": {
         "defaults": {
@@ -1800,7 +1915,7 @@
         "h": 4,
         "w": 4,
         "x": 8,
-        "y": 55
+        "y": 87
       },
       "fieldConfig": {
         "defaults": {
@@ -1857,7 +1972,7 @@
         "h": 4,
         "w": 4,
         "x": 12,
-        "y": 55
+        "y": 87
       },
       "fieldConfig": {
         "defaults": {
@@ -1914,7 +2029,7 @@
         "h": 4,
         "w": 4,
         "x": 16,
-        "y": 55
+        "y": 87
       },
       "fieldConfig": {
         "defaults": {
@@ -1930,16 +2045,16 @@
               },
               {
                 "color": "orange",
-                "value": 900
+                "value": 60
               },
               {
                 "color": "red",
-                "value": 3600
+                "value": 300
               }
             ]
           },
           "unit": "s",
-          "noValue": "the consumer exporter is not present"
+          "noValue": "the bot exporter is not scraped"
         },
         "overrides": []
       },
@@ -1960,12 +2075,12 @@
       },
       "targets": [
         {
-          "expr": "max(time() - node_textfile_mtime_seconds{file=~\".*telegram-bot[.]prom\"})",
+          "expr": "time() - max(timestamp(gdc_telegram_bot_up{job=\"telegram-consumer\"}))",
           "refId": "A",
           "instant": true
         }
       ],
-      "description": "Seconds since the consumer last wrote its metrics file. The whole Telegram row below is gated on this."
+      "description": "Seconds since Prometheus last scraped the bot exporter. The whole Telegram row below is gated on that scrape."
     },
     {
       "id": 96,
@@ -1974,12 +2089,12 @@
         "uid": "prometheus"
       },
       "type": "stat",
-      "title": "Readiness observation age",
+      "title": "Active gateways",
       "gridPos": {
         "h": 4,
         "w": 4,
         "x": 20,
-        "y": 55
+        "y": 87
       },
       "fieldConfig": {
         "defaults": {
@@ -1992,24 +2107,16 @@
               {
                 "color": "green",
                 "value": null
-              },
-              {
-                "color": "orange",
-                "value": 30
-              },
-              {
-                "color": "red",
-                "value": 120
               }
             ]
           },
-          "unit": "s",
-          "noValue": "the readiness probe has never written an observation"
+          "unit": "none",
+          "noValue": "no gateway reports an active DevShard"
         },
         "overrides": []
       },
       "options": {
-        "colorMode": "value",
+        "colorMode": "none",
         "graphMode": "none",
         "justifyMode": "auto",
         "orientation": "auto",
@@ -2025,12 +2132,12 @@
       },
       "targets": [
         {
-          "expr": "time() - max(gdc_gateway_readiness_observed_timestamp_seconds)",
+          "expr": "count(max by (gateway) (gdc_chain_gateway_working) == 1)",
           "refId": "A",
           "instant": true
         }
       ],
-      "description": "Seconds since the readiness probe last observed the gateway. Traffic ready is gated on this: past thirty seconds that tile stops showing a number rather than freezing on its last one."
+      "description": "Gateways that report an active DevShard in their status."
     },
     {
       "id": 250,
@@ -2041,7 +2148,7 @@
         "h": 1,
         "w": 24,
         "x": 0,
-        "y": 59
+        "y": 91
       },
       "panels": []
     },
@@ -2057,7 +2164,7 @@
         "h": 4,
         "w": 4,
         "x": 0,
-        "y": 60
+        "y": 92
       },
       "fieldConfig": {
         "defaults": {
@@ -2074,7 +2181,7 @@
             ]
           },
           "unit": "none",
-          "noValue": "the consumer exporter is stale; this value would be a frozen snapshot"
+          "noValue": "the bot exporter is not scraped"
         },
         "overrides": []
       },
@@ -2095,12 +2202,12 @@
       },
       "targets": [
         {
-          "expr": "sum(gdc_telegram_bot_unique_users) and on() (max(time() - node_textfile_mtime_seconds{file=~\".*telegram-bot[.]prom\"}) < 900)",
+          "expr": "sum(gdc_telegram_bot_unique_users{job=\"telegram-consumer\"}) and on() (max(up{job=\"telegram-consumer\"}) == 1)",
           "refId": "A",
           "instant": true
         }
       ],
-      "description": "Gated on the freshness of the file the consumer writes. node-exporter republishes that file on every scrape, so without the gate a stopped consumer keeps reporting its last numbers as current."
+      "description": "Read from the bot exporter and shown only while Prometheus scrapes it. The metrics file the bot also writes changes only on activity, so its age is not a liveness signal."
     },
     {
       "id": 102,
@@ -2114,7 +2221,7 @@
         "h": 4,
         "w": 4,
         "x": 4,
-        "y": 60
+        "y": 92
       },
       "fieldConfig": {
         "defaults": {
@@ -2131,7 +2238,7 @@
             ]
           },
           "unit": "none",
-          "noValue": "the consumer exporter is stale; this value would be a frozen snapshot"
+          "noValue": "the bot exporter is not scraped"
         },
         "overrides": []
       },
@@ -2152,12 +2259,12 @@
       },
       "targets": [
         {
-          "expr": "sum(gdc_telegram_bot_unique_users{premium=\"true\"}) and on() (max(time() - node_textfile_mtime_seconds{file=~\".*telegram-bot[.]prom\"}) < 900)",
+          "expr": "sum(gdc_telegram_bot_unique_users{job=\"telegram-consumer\",premium=\"true\"}) and on() (max(up{job=\"telegram-consumer\"}) == 1)",
           "refId": "A",
           "instant": true
         }
       ],
-      "description": "Gated on the freshness of the file the consumer writes. node-exporter republishes that file on every scrape, so without the gate a stopped consumer keeps reporting its last numbers as current."
+      "description": "Read from the bot exporter and shown only while Prometheus scrapes it. The metrics file the bot also writes changes only on activity, so its age is not a liveness signal."
     },
     {
       "id": 103,
@@ -2171,7 +2278,7 @@
         "h": 4,
         "w": 4,
         "x": 8,
-        "y": 60
+        "y": 92
       },
       "fieldConfig": {
         "defaults": {
@@ -2188,7 +2295,7 @@
             ]
           },
           "unit": "none",
-          "noValue": "the consumer exporter is stale; this value would be a frozen snapshot"
+          "noValue": "the bot exporter is not scraped"
         },
         "overrides": []
       },
@@ -2209,12 +2316,12 @@
       },
       "targets": [
         {
-          "expr": "sum(gdc_telegram_bot_conversations) and on() (max(time() - node_textfile_mtime_seconds{file=~\".*telegram-bot[.]prom\"}) < 900)",
+          "expr": "sum(gdc_telegram_bot_conversations{job=\"telegram-consumer\"}) and on() (max(up{job=\"telegram-consumer\"}) == 1)",
           "refId": "A",
           "instant": true
         }
       ],
-      "description": "Gated on the freshness of the file the consumer writes. node-exporter republishes that file on every scrape, so without the gate a stopped consumer keeps reporting its last numbers as current."
+      "description": "Read from the bot exporter and shown only while Prometheus scrapes it. The metrics file the bot also writes changes only on activity, so its age is not a liveness signal."
     },
     {
       "id": 104,
@@ -2228,7 +2335,7 @@
         "h": 4,
         "w": 4,
         "x": 12,
-        "y": 60
+        "y": 92
       },
       "fieldConfig": {
         "defaults": {
@@ -2245,7 +2352,7 @@
             ]
           },
           "unit": "none",
-          "noValue": "the consumer exporter is stale; this value would be a frozen snapshot"
+          "noValue": "the bot exporter is not scraped"
         },
         "overrides": []
       },
@@ -2266,12 +2373,12 @@
       },
       "targets": [
         {
-          "expr": "sum(gdc_telegram_bot_interactions_total) and on() (max(time() - node_textfile_mtime_seconds{file=~\".*telegram-bot[.]prom\"}) < 900)",
+          "expr": "sum(gdc_telegram_bot_interactions_total{job=\"telegram-consumer\"}) and on() (max(up{job=\"telegram-consumer\"}) == 1)",
           "refId": "A",
           "instant": true
         }
       ],
-      "description": "Gated on the freshness of the file the consumer writes. node-exporter republishes that file on every scrape, so without the gate a stopped consumer keeps reporting its last numbers as current."
+      "description": "Read from the bot exporter and shown only while Prometheus scrapes it. The metrics file the bot also writes changes only on activity, so its age is not a liveness signal."
     },
     {
       "id": 105,
@@ -2285,7 +2392,7 @@
         "h": 4,
         "w": 4,
         "x": 16,
-        "y": 60
+        "y": 92
       },
       "fieldConfig": {
         "defaults": {
@@ -2302,7 +2409,7 @@
             ]
           },
           "unit": "none",
-          "noValue": "the consumer exporter is stale; this value would be a frozen snapshot"
+          "noValue": "the bot exporter is not scraped"
         },
         "overrides": []
       },
@@ -2323,12 +2430,12 @@
       },
       "targets": [
         {
-          "expr": "sum(gdc_telegram_bot_tokens_total{direction=\"input\"}) and on() (max(time() - node_textfile_mtime_seconds{file=~\".*telegram-bot[.]prom\"}) < 900)",
+          "expr": "sum(gdc_telegram_bot_tokens_total{job=\"telegram-consumer\",direction=\"input\"}) and on() (max(up{job=\"telegram-consumer\"}) == 1)",
           "refId": "A",
           "instant": true
         }
       ],
-      "description": "Gated on the freshness of the file the consumer writes. node-exporter republishes that file on every scrape, so without the gate a stopped consumer keeps reporting its last numbers as current."
+      "description": "Read from the bot exporter and shown only while Prometheus scrapes it. The metrics file the bot also writes changes only on activity, so its age is not a liveness signal."
     },
     {
       "id": 106,
@@ -2342,7 +2449,7 @@
         "h": 4,
         "w": 4,
         "x": 20,
-        "y": 60
+        "y": 92
       },
       "fieldConfig": {
         "defaults": {
@@ -2359,7 +2466,7 @@
             ]
           },
           "unit": "none",
-          "noValue": "the consumer exporter is stale; this value would be a frozen snapshot"
+          "noValue": "the bot exporter is not scraped"
         },
         "overrides": []
       },
@@ -2380,12 +2487,12 @@
       },
       "targets": [
         {
-          "expr": "sum(gdc_telegram_bot_tokens_total{direction=\"output\"}) and on() (max(time() - node_textfile_mtime_seconds{file=~\".*telegram-bot[.]prom\"}) < 900)",
+          "expr": "sum(gdc_telegram_bot_tokens_total{job=\"telegram-consumer\",direction=\"output\"}) and on() (max(up{job=\"telegram-consumer\"}) == 1)",
           "refId": "A",
           "instant": true
         }
       ],
-      "description": "Gated on the freshness of the file the consumer writes. node-exporter republishes that file on every scrape, so without the gate a stopped consumer keeps reporting its last numbers as current."
+      "description": "Read from the bot exporter and shown only while Prometheus scrapes it. The metrics file the bot also writes changes only on activity, so its age is not a liveness signal."
     },
     {
       "id": 111,
@@ -2399,7 +2506,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 64
+        "y": 96
       },
       "fieldConfig": {
         "defaults": {
@@ -2445,7 +2552,7 @@
             ]
           },
           "unit": "reqps",
-          "noValue": "the consumer exporter is stale; this value would be a frozen snapshot"
+          "noValue": "the bot exporter is not scraped"
         },
         "overrides": []
       },
@@ -2465,12 +2572,12 @@
       },
       "targets": [
         {
-          "expr": "sum by (outcome,premium) (rate(gdc_telegram_bot_interactions_total[15m])) and on() (max(time() - node_textfile_mtime_seconds{file=~\".*telegram-bot[.]prom\"}) < 900)",
+          "expr": "sum by (outcome,premium) (rate(gdc_telegram_bot_interactions_total{job=\"telegram-consumer\"}[15m])) and on() (max(up{job=\"telegram-consumer\"}) == 1)",
           "refId": "A",
           "legendFormat": "{{outcome}} · premium={{premium}}"
         }
       ],
-      "description": "Gated on the freshness of the file the consumer writes. node-exporter republishes that file on every scrape, so without the gate a stopped consumer keeps reporting its last numbers as current."
+      "description": "Read from the bot exporter and shown only while Prometheus scrapes it. The metrics file the bot also writes changes only on activity, so its age is not a liveness signal."
     },
     {
       "id": 112,
@@ -2484,7 +2591,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 64
+        "y": 96
       },
       "fieldConfig": {
         "defaults": {
@@ -2530,7 +2637,7 @@
             ]
           },
           "unit": "reqps",
-          "noValue": "the consumer exporter is stale; this value would be a frozen snapshot"
+          "noValue": "the bot exporter is not scraped"
         },
         "overrides": []
       },
@@ -2550,12 +2657,12 @@
       },
       "targets": [
         {
-          "expr": "sum by (outcome) (rate(gdc_telegram_bot_inference_requests_total[15m])) and on() (max(time() - node_textfile_mtime_seconds{file=~\".*telegram-bot[.]prom\"}) < 900)",
+          "expr": "sum by (outcome) (rate(gdc_telegram_bot_inference_requests_total{job=\"telegram-consumer\"}[15m])) and on() (max(up{job=\"telegram-consumer\"}) == 1)",
           "refId": "A",
           "legendFormat": "{{outcome}}"
         }
       ],
-      "description": "Gated on the freshness of the file the consumer writes. node-exporter republishes that file on every scrape, so without the gate a stopped consumer keeps reporting its last numbers as current."
+      "description": "Read from the bot exporter and shown only while Prometheus scrapes it. The metrics file the bot also writes changes only on activity, so its age is not a liveness signal."
     },
     {
       "id": 113,
@@ -2569,7 +2676,7 @@
         "h": 4,
         "w": 8,
         "x": 0,
-        "y": 72
+        "y": 104
       },
       "fieldConfig": {
         "defaults": {
@@ -2586,7 +2693,7 @@
             ]
           },
           "unit": "s",
-          "noValue": "the consumer exporter is stale; this value would be a frozen snapshot"
+          "noValue": "the bot exporter is not scraped"
         },
         "overrides": []
       },
@@ -2607,12 +2714,12 @@
       },
       "targets": [
         {
-          "expr": "(time() - max(gdc_telegram_bot_last_success_timestamp_seconds)) and on() (max(time() - node_textfile_mtime_seconds{file=~\".*telegram-bot[.]prom\"}) < 900)",
+          "expr": "(time() - max(gdc_telegram_bot_last_success_timestamp_seconds{job=\"telegram-consumer\"})) and on() (max(up{job=\"telegram-consumer\"}) == 1)",
           "refId": "A",
           "instant": true
         }
       ],
-      "description": "Zero would have read as a success just now, the most reassuring possible value for a consumer that never answered. Empty now means the exporter is stale."
+      "description": "Zero would have read as a success just now, the most reassuring possible value for a consumer that never answered. Empty now means the bot exporter is not scraped."
     },
     {
       "id": 114,
@@ -2626,7 +2733,7 @@
         "h": 4,
         "w": 8,
         "x": 8,
-        "y": 72
+        "y": 104
       },
       "fieldConfig": {
         "defaults": {
@@ -2643,7 +2750,7 @@
             ]
           },
           "unit": "none",
-          "noValue": "the consumer exporter is stale; this value would be a frozen snapshot"
+          "noValue": "the bot exporter is not scraped"
         },
         "overrides": []
       },
@@ -2664,12 +2771,12 @@
       },
       "targets": [
         {
-          "expr": "sum(gdc_telegram_bot_usage_missing_total) and on() (max(time() - node_textfile_mtime_seconds{file=~\".*telegram-bot[.]prom\"}) < 900)",
+          "expr": "sum(gdc_telegram_bot_usage_missing_total{job=\"telegram-consumer\"}) and on() (max(up{job=\"telegram-consumer\"}) == 1)",
           "refId": "A",
           "instant": true
         }
       ],
-      "description": "Gated on the freshness of the file the consumer writes. node-exporter republishes that file on every scrape, so without the gate a stopped consumer keeps reporting its last numbers as current."
+      "description": "Read from the bot exporter and shown only while Prometheus scrapes it. The metrics file the bot also writes changes only on activity, so its age is not a liveness signal."
     },
     {
       "id": 115,
@@ -2683,7 +2790,7 @@
         "h": 4,
         "w": 8,
         "x": 16,
-        "y": 72
+        "y": 104
       },
       "fieldConfig": {
         "defaults": {
@@ -2700,7 +2807,7 @@
             ]
           },
           "unit": "none",
-          "noValue": "the consumer exporter is stale; the state of the bot is unknown",
+          "noValue": "the bot exporter is not scraped; the state of the bot is unknown",
           "mappings": [
             {
               "type": "value",
@@ -2738,27 +2845,1505 @@
       },
       "targets": [
         {
-          "expr": "max(gdc_telegram_bot_up) and on() (max(time() - node_textfile_mtime_seconds{file=~\".*telegram-bot[.]prom\"}) < 900)",
+          "expr": "max(gdc_telegram_bot_up{job=\"telegram-consumer\"}) and on() (max(up{job=\"telegram-consumer\"}) == 1)",
           "refId": "A",
           "instant": true
         }
       ],
-      "description": "The value comes from a file the consumer writes, which node-exporter republishes on every scrape. Without the freshness gate a stopped consumer reads as running."
+      "description": "Running only while Prometheus scrapes the bot exporter. A stopped bot drops out of the scrape instead of keeping its last state."
     },
     {
-      "id": 99,
-      "type": "text",
-      "title": "Data contract",
+      "id": 260,
+      "type": "row",
+      "title": "Escrow spend",
+      "collapsed": false,
       "gridPos": {
-        "h": 5,
+        "h": 1,
         "w": 24,
         "x": 0,
-        "y": 76
+        "y": 108
+      },
+      "panels": []
+    },
+    {
+      "id": 121,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "stat",
+      "title": "Nonces per inference",
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 0,
+        "y": 109
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "none",
+          "noValue": "no gateway reports nonce accounting",
+          "decimals": 2
+        },
+        "overrides": []
       },
       "options": {
-        "content": "**Traffic ready** is the authoritative readiness signal: zero means no verified routed completion is currently available, even when the gateway metrics scrape succeeds. That tile is gated on the age of the readiness observation, shown by **Readiness observation age**: past thirty seconds it stops showing a number instead of freezing on its last one. The gateway began exporting its per-routing request, attempt, win, hidden-failure and first-content counters on 2026-09-22, so a window that reaches further back is empty for them rather than idle. It does export an HTTP-level request counter, but that counts every request the listener sees, including probes and scanner traffic, so it is not a measure of inference. The one counter still missing is the gateway-wide rejection total, so the rejection panels read the participant-scoped one instead. Any panel that can return nothing says so in its body rather than drawing a zero. Most counted requests are cache hits, which are served without a routed completion, so **Requests served** runs well ahead of the routed ones. Every Telegram panel is gated on the age of the file the consumer writes: node-exporter republishes the contents of that file on every scrape, so without the gate a stopped consumer would keep reporting its last numbers as current. **Telegram exporter age** in the Data passport row shows that age. Telegram panels carry aggregate activity and API-reported token counts, with no user identifiers and no message content. Counters start when the gateway process starts, and Prometheus keeps up to 30 days of samples, so a longer window shows only what is stored rather than an empty result. GNK notional value and archive-node SQL are not available, so this board does not fabricate those panels.",
-        "mode": "markdown"
-      }
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "expr": "sum by (gateway) (devshard_accounting_assigned_nonces) / sum by (gateway) (devshard_accounting_disposition{disposition=\"finished_used\"})",
+          "refId": "A",
+          "instant": true,
+          "legendFormat": "{{gateway}}"
+        }
+      ],
+      "description": "Nonces each gateway assigned in its current escrow per nonce that produced a used result. Both counts restart when the gateway rotates its escrow."
+    },
+    {
+      "id": 122,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "stat",
+      "title": "Burned nonces",
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 0,
+        "y": 113
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "none",
+          "noValue": "no gateway reports nonce accounting"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "expr": "sum by (gateway) (devshard_accounting_disposition{disposition=\"ghost\"}) or 0 * sum by (gateway) (devshard_accounting_assigned_nonces)",
+          "refId": "A",
+          "instant": true,
+          "legendFormat": "{{gateway}}"
+        }
+      ],
+      "description": "Nonces committed in the current escrow and never sent to a host: paid, with no inference behind them. The count restarts at rotation."
+    },
+    {
+      "id": 123,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "stat",
+      "title": "Cost per nonce",
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 8,
+        "y": 109
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "suffix: ngonka",
+          "noValue": "no escrow has been settled yet",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "expr": "(sum(gdc_chain_escrow_payout_ngonka) + sum(gdc_chain_escrow_fees_ngonka)) / sum(gdc_chain_escrow_settled_nonces)",
+          "refId": "A",
+          "instant": true
+        }
+      ],
+      "description": "Host payout plus nonce fees divided by the nonces paid, over every settled escrow on the chain."
+    },
+    {
+      "id": 124,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "stat",
+      "title": "Cost per inference",
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 8,
+        "y": 113
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "suffix: ngonka",
+          "noValue": "no escrow has been settled yet, or no gateway reports nonce accounting",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "expr": "(sum by (gateway) (devshard_accounting_assigned_nonces) / sum by (gateway) (devshard_accounting_disposition{disposition=\"finished_used\"})) * on() group_left() ((sum(gdc_chain_escrow_payout_ngonka) + sum(gdc_chain_escrow_fees_ngonka)) / sum(gdc_chain_escrow_settled_nonces))",
+          "refId": "A",
+          "instant": true,
+          "legendFormat": "{{gateway}}"
+        }
+      ],
+      "description": "Cost per nonce times the nonces each gateway spends per used result. An estimate that follows the current escrow of each gateway."
+    },
+    {
+      "id": 125,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "stat",
+      "title": "Escrows created (24h)",
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 16,
+        "y": 109
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "none",
+          "noValue": "the chain poller reports no escrow creation"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "expr": "sum by (creator) (gdc_chain_escrows_created_recent{window=\"24h\"})",
+          "refId": "A",
+          "instant": true,
+          "legendFormat": "{{creator}}"
+        }
+      ],
+      "description": "Escrows each creator wallet opened in the last day, by block time."
+    },
+    {
+      "id": 126,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "stat",
+      "title": "Unsettled escrows",
+      "gridPos": {
+        "h": 4,
+        "w": 8,
+        "x": 16,
+        "y": 113
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "none",
+          "noValue": "the chain poller reports no escrow creation"
+        },
+        "overrides": []
+      },
+      "options": {
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "orientation": "auto",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "auto",
+        "wideLayout": true
+      },
+      "targets": [
+        {
+          "expr": "sum by (creator) (gdc_chain_escrows_open)",
+          "refId": "A",
+          "instant": true,
+          "legendFormat": "{{creator}}"
+        }
+      ],
+      "description": "Escrows created and not settled. Their amount stays held until settlement."
+    },
+    {
+      "id": 127,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "timeseries",
+      "title": "Escrows created per hour",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 117
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "none",
+          "noValue": "the chain poller reports no escrow creation"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (creator) (gdc_chain_escrows_created_recent{window=\"1h\"})",
+          "refId": "A",
+          "legendFormat": "{{creator}}"
+        }
+      ],
+      "description": "Escrows each creator wallet opened in the past hour, by block time. A gateway opens a new escrow when the current one nears max_nonce or its epoch ends."
+    },
+    {
+      "id": 128,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "timeseries",
+      "title": "Held in unsettled escrows",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 117
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short",
+          "noValue": "the chain poller reports no unsettled escrow"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "gdc_chain_escrow_locked_ngonka",
+          "refId": "A",
+          "legendFormat": "{{creator}}"
+        }
+      ],
+      "description": "Amount of the escrows not yet settled per creator wallet, in ngonka."
+    },
+    {
+      "id": 129,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "timeseries",
+      "title": "Creator wallet balance",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 117
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short",
+          "noValue": "the chain poller reports no creator wallet"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "min"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "gdc_chain_escrow_creator_balance_ngonka",
+          "refId": "A",
+          "legendFormat": "{{creator}}"
+        }
+      ],
+      "description": "ngonka left in each wallet allowed to create escrows. Each new escrow takes its amount from here."
+    },
+    {
+      "id": 270,
+      "type": "row",
+      "title": "Gateway memory and cache",
+      "collapsed": false,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 125
+      },
+      "panels": []
+    },
+    {
+      "id": 131,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "timeseries",
+      "title": "Heap in use",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 126
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "bytes",
+          "noValue": "no gateway with an active DevShard exports this metric"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "max by (gateway) (go_memstats_heap_inuse_bytes{job=\"gateway\"}) and on (gateway) (max by (gateway) (gdc_chain_gateway_working) == 1)",
+          "refId": "A",
+          "legendFormat": "{{gateway}}"
+        }
+      ],
+      "description": "Go heap spans in use by each gateway. Under steady load it should level off; a line that keeps rising points at retained state."
+    },
+    {
+      "id": 132,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "timeseries",
+      "title": "Heap allocated",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 126
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "bytes",
+          "noValue": "no gateway with an active DevShard exports this metric"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "max by (gateway) (go_memstats_heap_alloc_bytes{job=\"gateway\"}) and on (gateway) (max by (gateway) (gdc_chain_gateway_working) == 1)",
+          "refId": "A",
+          "legendFormat": "{{gateway}}"
+        }
+      ],
+      "description": "Bytes of live heap objects; it drops after each garbage collection."
+    },
+    {
+      "id": 133,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "timeseries",
+      "title": "Resident memory",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 126
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "bytes",
+          "noValue": "no gateway with an active DevShard exports this metric"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "max by (gateway) (process_resident_memory_bytes{job=\"gateway\"}) and on (gateway) (max by (gateway) (gdc_chain_gateway_working) == 1)",
+          "refId": "A",
+          "legendFormat": "{{gateway}}"
+        }
+      ],
+      "description": "Memory the gateway process holds in RAM, as the operating system sees it."
+    },
+    {
+      "id": 134,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "timeseries",
+      "title": "Heap held, not returned",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 134
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "bytes",
+          "noValue": "no gateway with an active DevShard exports this metric"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "max by (gateway) (go_memstats_heap_idle_bytes{job=\"gateway\"} - go_memstats_heap_released_bytes{job=\"gateway\"}) and on (gateway) (max by (gateway) (gdc_chain_gateway_working) == 1)",
+          "refId": "A",
+          "legendFormat": "{{gateway}}"
+        }
+      ],
+      "description": "Idle heap the Go runtime keeps instead of returning it to the system: room for the next burst, not leaked memory."
+    },
+    {
+      "id": 135,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "timeseries",
+      "title": "Heap objects",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 134
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short",
+          "noValue": "no gateway with an active DevShard exports this metric"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "max by (gateway) (go_memstats_heap_objects{job=\"gateway\"}) and on (gateway) (max by (gateway) (gdc_chain_gateway_working) == 1)",
+          "refId": "A",
+          "legendFormat": "{{gateway}}"
+        }
+      ],
+      "description": "Live objects on the heap. Growth with a flat request rate means objects are kept between requests."
+    },
+    {
+      "id": 136,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "timeseries",
+      "title": "Goroutines",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 134
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short",
+          "noValue": "no gateway with an active DevShard exports this metric"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "max by (gateway) (go_goroutines{job=\"gateway\"}) and on (gateway) (max by (gateway) (gdc_chain_gateway_working) == 1)",
+          "refId": "A",
+          "legendFormat": "{{gateway}}"
+        }
+      ],
+      "description": "Goroutines per gateway. A count that keeps rising with steady load is a leak candidate."
+    },
+    {
+      "id": 137,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "timeseries",
+      "title": "Garbage collections per minute",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 142
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short",
+          "noValue": "no gateway with an active DevShard exports this metric"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "max by (gateway) (rate(go_gc_duration_seconds_count{job=\"gateway\"}[5m])) * 60 and on (gateway) (max by (gateway) (gdc_chain_gateway_working) == 1)",
+          "refId": "A",
+          "legendFormat": "{{gateway}}"
+        }
+      ],
+      "description": "How often each gateway runs garbage collection."
+    },
+    {
+      "id": 138,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "timeseries",
+      "title": "Requests in flight",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 142
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "short",
+          "noValue": "no gateway with an active DevShard exports this metric"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (gateway) (devshard_gateway_inflight_requests) and on (gateway) (max by (gateway) (gdc_chain_gateway_working) == 1)",
+          "refId": "A",
+          "legendFormat": "{{gateway}}"
+        }
+      ],
+      "description": "Requests each gateway is serving, to compare with its memory."
+    },
+    {
+      "id": 139,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "timeseries",
+      "title": "Requests per second",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 142
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "reqps",
+          "noValue": "no gateway with an active DevShard exports this metric"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (gateway) (rate(devshard_gateway_requests_total[5m])) and on (gateway) (max by (gateway) (gdc_chain_gateway_working) == 1)",
+          "refId": "A",
+          "legendFormat": "{{gateway}}"
+        }
+      ],
+      "description": "Requests each gateway handled per second over five minutes."
+    },
+    {
+      "id": 140,
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "type": "timeseries",
+      "title": "Response cache",
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 150
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "drawStyle": "line",
+            "fillOpacity": 12,
+            "gradientMode": "opacity",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "lineInterpolation": "smooth",
+            "lineWidth": 2,
+            "pointSize": 4,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          },
+          "unit": "ops",
+          "noValue": "no gateway with an active DevShard exports this metric"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ],
+          "displayMode": "table",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum by (gateway, result) (rate(devshard_gateway_chat_cache_total[5m])) and on (gateway) (max by (gateway) (gdc_chain_gateway_working) == 1)",
+          "refId": "A",
+          "legendFormat": "{{gateway}} · {{result}}"
+        }
+      ],
+      "description": "Cache outcomes per second: hit is served from cache, stored is a new entry, skipped_* is not cached. Only v6 gateways export these outcomes, and no gateway exports a cache size."
     }
   ],
   "refresh": "15s",

@@ -64,9 +64,9 @@ grep -Fq 'reverse_proxy 127.0.0.1:18100' "$ROOT/04-ops/edge-node/Caddyfile"
 dashboard="$ROOT/04-ops/grafana/dashboards/gdc-inference.json"
 jq -e '
   ([.panels[] | select(.id == 51) | .targets[0].expr] == ["min(up{job=\"gateway\"})"])
-  and ([.panels[] | select(.id == 52) | .targets[0].expr] == ["sum by (gateway) (devshard_gateway_requests_total)"])
-  and ([.panels[] | select(.id == 55) | .targets[0].expr] == ["max by (gateway) (devshard_gateway_capacity_scale) * 100"])
-  and ([.panels[] | select(.id == 57) | .targets[0].expr] == ["sum by (route) (gdc_gateway_route_requests_total)"])
+  and ([.panels[] | select(.id == 52) | .targets[0].expr] == ["sum by (gateway) (rate(devshard_gateway_requests_total[15m])) * 60"])
+  and ([.panels[] | select(.id == 55) | .targets[0].expr] == ["max by (gateway) (devshard_gateway_capacity_scale) * 100 and on (gateway) (max by (gateway) (gdc_chain_gateway_working) == 1)"])
+  and ([.panels[] | select(.id == 57) | .targets[0].expr] == ["sum by (reason) (increase(devshard_gateway_requests_total{outcome!=\"success\"}[15m]))"])
   and ([.panels[] | select(.id == 61) | .targets[0].expr] == ["sum by (gateway,outcome) (rate(devshard_gateway_requests_total[15m]))"])
   and ([.panels[] | select(.id == 91) | .targets[0].expr] == ["(time() - min(timestamp(up{job=\"gateway\"}) and up{job=\"gateway\"} == 1)) and on() (min(up{job=\"gateway\"}) == 1)"])
 ' "$dashboard" >/dev/null
@@ -77,3 +77,24 @@ if "$ROOT/04-ops/render-ops.sh" --inventory "$tmp/duplicate.env" --output-dir "$
   exit 1
 fi
 grep -Fq 'GDC_GATEWAY_METRICS_TARGETS must be a non-empty unique id/node/port JSON array' "$tmp/duplicate.out"
+
+# A public edge can retain host monitoring without a gateway or validator.
+cat >>"$inventory" <<'EOF'
+GDC_GATEWAY_METRICS_TARGETS='[{"id":"B","node":"gdc-node0","port":18146}]'
+GDC_MONITORING_ONLY_NODES=gdc-node4
+GDC_GATEWAY_OBSERVATION_TARGETS='[{"id":"B_V41","node":"gdc-node0","port":18141},{"id":"B_V6","node":"gdc-node0","port":18146}]'
+EOF
+"$ROOT/04-ops/edge-node/render-env.sh" --inventory "$inventory" --node-name gdc-node4 --output "$tmp/no-gateway.env" >/dev/null
+grep -Fxq 'GDC_GATEWAY_METRICS_UPSTREAM=http://127.0.0.1:9' "$tmp/no-gateway.env"
+"$ROOT/04-ops/render-ops.sh" --inventory "$inventory" --output-dir "$tmp/observed" >/dev/null
+[[ -f "$tmp/observed/prometheus/targets/static/host/gdc-node4.json" ]]
+[[ ! -e "$tmp/observed/prometheus/targets/static/gonka-node/gdc-node4.json" ]]
+[[ ! -e "$tmp/observed/prometheus/targets/static/devshard-host/gdc-node4.json" ]]
+jq -e '.[0].targets == ["gdc-node0.example.test:443"] and .[0].labels.host == "gdc-node0"' "$tmp/observed/prometheus/targets/static/devshard-host/gdc-node0.json" >/dev/null
+grep -Fq 'metrics_path: /devshard/metrics' "$tmp/observed/prometheus.yml"
+grep -Fq "__metrics_path__: '/ops-gateways/B_V6/metrics'" "$tmp/observed/prometheus.yml"
+grep -Fq 'B_V41: https://gdc-node0.example.test/ops-gateways/B_V41/status' "$tmp/observed/chain-poller/config.yml"
+grep -Fq 'chain_sources: [gdc-node0]' "$tmp/observed/chain-poller/config.yml"
+grep -Fq 'devshard: 15, devshard_escrows: 60' "$tmp/observed/chain-poller/config.yml"
+grep -Fq 'reverse_proxy 127.0.0.1:18146' "$tmp/observed/gateway-observation/gdc-node0.caddy"
+printf 'PASS legacy and multi-version gateway monitoring renders\n'

@@ -21,32 +21,13 @@ BATS_DIND_IMAGE ?= gdc-runbook-bats-dind:local
 cmd ?= bash
 upstream_source ?= $(CURDIR)/.data/upstream/gonka
 authorized_key_file ?=
-site_release_dir ?= $(CURDIR)/.data/site-release
-site_publish_prefix ?=
-site_revision ?=
 deploy_host ?=
 deploy_user ?=
-map_evidence_dir ?= $(CURDIR)/.data/validator-map-regressions
-chrome_bin ?= google-chrome
-site_serve_host ?= 127.0.0.1
-site_serve_port ?= 8080
-site_serve_origin ?= https://gonka-dev.net
-preview_number ?=
-preview_revision ?=
-preview_backend_image ?=
-preview_source_repository ?= $(CURDIR)/..
-preview_inventory ?= $(CURDIR)/../ops/preview/status-renderer-inventory.env
-preview_backend_dir ?= $(site_release_dir)-backend
-preview_base_revision ?=
-site_origin ?= https://gonka-dev.net
-preview_origin ?= https://preview.gonka-dev.net
 python_test_venv ?= $(CURDIR)/.python-test-venv
 python_test ?= $(python_test_venv)/bin/python
-site_preview_expected_card_count ?= 0
-site_preview_expected_node_states ?=
 
-.PHONY: bats bats-docker bats-docker-image bats-dind test-join-cleanroom test-join-dind test-recovery-contract test-recovery-rehearsal cleanroom cleanroom-reset cleanroom-shell node-host node-host-reset node-host-authorize shellcheck site-vendor site-js site-js-check site-serve test-site-serve site-host-requirements-check test-browser-devtools test-gateway-site-state test-network-selection test-validator-map test-site-release-paths test-site-release-verifier test-site-publisher test-site-preview-context test-site-preview-live test-site-preview-plan test-site-preview-generation test-site-preview-endpoints test-site-preview-platform test-preview-isolation test-preview-lifecycle test-preview-provision test-preview-status-renderer test-preview-frontend-builder test-isolated-preview-ci test-isolated-preview-ci-artifact test-record-site-preview-deployment test-verify-isolated-site-preview-live test-isolated-preview-runtime-config test-isolated-preview-publish test-prepare-isolated-preview-composition test-prepare-isolated-site-preview-artifact test-prepare-public-preview-inventory test-node-observation-guard test-edge-install-ownership prepare-static-site prepare-site-preview-artifact prepare-isolated-site-preview-artifact prepare-isolated-preview-ci prepare-isolated-preview-ci-artifact write-isolated-preview-deploy-env publish-site-release publish-site-preview publish-isolated-site-preview publish-isolated-preview-ci rollback-site-preview remove-site-release remove-isolated-site-preview verify-site-release verify-site-preview-artifact verify-isolated-preview-ci-artifact verify-isolated-site-preview-live verify-site-preview-live verify-site-preview-endpoints smoke-site-preview record-site-preview-deployment site-preview-publish-context site-preview-cleanup-context test test-command-dependency-contract test-verify-post-sync-join-state test-verify-post-sync-join-state-layouts test-network-ml-endpoints edge-integration verify-upstream-profiles verify-candidate-workflow install-git-hooks test-amd-mlnode-build test-amd-mlnode-trial test-amd-mlnode-ci-publish amd-mlnode-ci-publish
-.PHONY: bats bats-docker bats-dind test-join-cleanroom test-join-dind test-recovery-contract test-recovery-rehearsal cleanroom cleanroom-reset cleanroom-shell node-host node-host-reset node-host-authorize shellcheck site-vendor site-js site-js-check site-host-requirements-check test-browser-devtools test-gateway-site-state test-validator-map test-site-release-paths test-site-release-verifier test-site-publisher test-site-preview-context test-site-preview-live test-site-preview-plan test-site-preview-generation test-site-preview-endpoints test-site-preview-platform test-preview-isolation test-preview-lifecycle test-preview-provision test-preview-status-renderer test-preview-frontend-builder test-isolated-preview-ci test-isolated-preview-ci-artifact test-record-site-preview-deployment test-verify-isolated-site-preview-live test-isolated-preview-runtime-config test-isolated-preview-publish test-prepare-isolated-preview-composition test-prepare-isolated-site-preview-artifact test-prepare-public-preview-inventory test-node-observation-guard test-edge-install-ownership prepare-static-site prepare-site-preview-artifact prepare-isolated-site-preview-artifact prepare-isolated-preview-ci prepare-isolated-preview-ci-artifact write-isolated-preview-deploy-env publish-site-release publish-site-preview publish-isolated-site-preview publish-isolated-preview-ci rollback-site-preview remove-site-release remove-isolated-site-preview verify-site-release verify-site-preview-artifact verify-isolated-preview-ci-artifact verify-isolated-site-preview-live verify-site-preview-live verify-site-preview-endpoints smoke-site-preview record-site-preview-deployment site-preview-publish-context site-preview-cleanup-context test test-command-dependency-contract install-python-test-dependencies test-bifrost-key-broker test-bifrost-protocol-edge test-bifrost-provision test-bifrost-broker-container test-bifrost-pinned-lifecycle test-bifrost-deployment-contract edge-integration verify-upstream-profiles verify-candidate-workflow install-git-hooks test-amd-mlnode-build test-amd-mlnode-trial test-amd-mlnode-ci-publish amd-mlnode-ci-publish
+.PHONY: bats bats-docker bats-docker-image bats-dind test-join-cleanroom test-join-dind test-recovery-contract test-recovery-rehearsal cleanroom cleanroom-reset cleanroom-shell node-host node-host-reset node-host-authorize shellcheck test test-command-dependency-contract test-verify-post-sync-join-state test-verify-post-sync-join-state-layouts test-network-ml-endpoints edge-integration verify-upstream-profiles verify-candidate-workflow install-git-hooks test-amd-mlnode-build test-amd-mlnode-trial test-amd-mlnode-ci-publish amd-mlnode-ci-publish
+.PHONY: bats bats-docker bats-dind test-join-cleanroom test-join-dind test-recovery-contract test-recovery-rehearsal cleanroom cleanroom-reset cleanroom-shell node-host node-host-reset node-host-authorize shellcheck test test-command-dependency-contract install-python-test-dependencies test-bifrost-key-broker test-bifrost-protocol-edge test-bifrost-provision test-bifrost-broker-container test-bifrost-pinned-lifecycle test-bifrost-deployment-contract edge-integration verify-upstream-profiles verify-candidate-workflow install-git-hooks test-amd-mlnode-build test-amd-mlnode-trial test-amd-mlnode-ci-publish amd-mlnode-ci-publish
 
 cleanroom: cleanroom-reset
 	@$(DEVCONTAINER_CLI) exec --config $(CLEANROOM_DEVCONTAINER_CONFIG) --workspace-folder . $(cmd)
@@ -96,18 +77,6 @@ test-devshard-runtime-monitoring:
 	@python3 ./scripts/test-devshard-runtime-monitoring.py
 
 test-ci-gateways: test-devshard-runtime-monitoring
-
-.PHONY: test-v6-budget-rotation
-test-v6-budget-rotation:
-	@$(MAKE) -C ../broker-ops test-v6-budget-rotation
-
-test-ci-gateways: test-v6-budget-rotation
-
-.PHONY: test-v6-stable-receipt
-test-v6-stable-receipt:
-	@$(MAKE) -C ../broker-ops test-v6-stable-receipt
-
-test-ci-gateways: test-v6-stable-receipt
 
 .PHONY: test-v6-admission-deployment
 .PHONY: test-dapi-version-policy
@@ -187,240 +156,7 @@ test-network-ml-endpoints:
 amd-mlnode-ci-publish:
 	@./scripts/publish-amd-mlnode-ci.sh profiles/amd-mlnode/gfx1201.json
 
-site-vendor:
-	@./scripts/install-site-vendor.sh
-
-site-js:
-	@./scripts/build-site-js.sh --write
-
-site-js-check:
-	@./scripts/build-site-js.sh --check
-
-site-serve: site-vendor site-js
-	@node ./scripts/serve-site.mjs 04-ops/site "$(site_serve_host)" "$(site_serve_port)" "$(site_serve_origin)"
-
-test-site-serve:
-	@node ./scripts/test-serve-site.mjs
-
-site-host-requirements-check:
-	@node ./scripts/verify-devnet-hardware-profile.mjs profiles/devnet-hadware.json 04-ops/site/index.html
-
-test-browser-devtools:
-	@node --check ./scripts/capture-homepage-viewport.mjs
-	@node ./scripts/test-chrome-devtools.mjs
-
-test-gateway-site-state: site-vendor site-js-check test-browser-devtools test-production-network-browser test-site-snapshot-acceptance
-	@node ./scripts/test-gateway-site-state.js
-
-.PHONY: test-stable-gateway-site
-test-stable-gateway-site: site-js-check
-	@node ./scripts/test-stable-gateway-site.js
-
-test-ci-site: test-stable-gateway-site
-
-.PHONY: test-production-network-browser test-site-snapshot-acceptance test-verify-network-observer verify-network-observer
-test-production-network-browser: site-vendor site-js
-	@node ./scripts/test-production-network-browser.mjs
-
-test-site-snapshot-acceptance: site-vendor site-js
-	@node ./scripts/test-site-snapshot-acceptance.mjs
-
-test-verify-network-observer:
-	@node ./scripts/test-verify-network-observer.mjs
-
-verify-network-observer:
-	@node ./scripts/verify-network-observer.mjs --base-url "$(site_origin)"
-
-test-network-selection: site-js-check
-	@node ./scripts/test-network-selection.js 04-ops/site
-
-test-validator-map: site-vendor site-js site-host-requirements-check
-	@mkdir -p "$(map_evidence_dir)"
-	@CHROME_BIN="$(chrome_bin)" node ./scripts/test-validator-map-fixture.mjs \
-		04-ops/site "$(map_evidence_dir)"
-
-prepare-static-site: site-vendor site-host-requirements-check
-	@mkdir -p "$(site_release_dir)"
-	@rsync -a --exclude src/ --exclude .gitignore 04-ops/site/ "$(site_release_dir)/"
-	@install -m 0755 ../install_inferenced.sh "$(site_release_dir)/install_inferenced.sh"
-	@SITE_REVISION="$(site_revision)" ./scripts/render-site-revision.sh 04-ops/site/index.html "$(site_release_dir)/index.html"
-	@./scripts/build-site-js.sh --output "$(site_release_dir)"
-	@rm -f "$(site_release_dir)/config.js"
-	@revision="$(site_revision)"; test -n "$$revision" || revision="$$(git rev-parse HEAD)"; ./scripts/render-site-build-info.sh "$(site_release_dir)" "$$revision"
-	@test -s "$(site_release_dir)/index.html"
-	@test -x "$(site_release_dir)/install_inferenced.sh"
-	@test ! -e "$(site_release_dir)/config.js"
-
-prepare-site-preview-artifact:
-	@./scripts/prepare-site-preview-artifact.sh
-
-prepare-isolated-site-preview-artifact:
-	@./scripts/prepare-isolated-site-preview-artifact.sh "$(preview_source_repository)" "$(site_release_dir)" "$(preview_base_revision)" "$(site_revision)" "$(preview_inventory)" "$(preview_number)" "$(preview_backend_dir)" "$(preview_backend_image)"
-
-prepare-isolated-preview-ci:
-	@./scripts/prepare-isolated-preview-ci.sh
-
-prepare-isolated-preview-ci-artifact:
-	@./scripts/prepare-isolated-preview-ci-artifact.sh
-
-write-isolated-preview-deploy-env:
-	@./scripts/write-isolated-preview-deploy-env.sh
-
-publish-isolated-preview-ci:
-	@./scripts/publish-isolated-preview-ci.sh
-
-publish-site-release:
-	@./scripts/site-release.sh publish "$(site_release_dir)" "$(site_publish_prefix)" "$(deploy_host)" "$(deploy_user)"
-
-publish-site-preview:
-	@GDC_SITE_PREVIEW_ENV_FILE="$${GDC_SITE_PREVIEW_ENV_FILE:-}" ./scripts/site-release.sh publish-preview "$(site_release_dir)" "$(site_publish_prefix)" "$(deploy_host)" "$(deploy_user)"
-
-publish-isolated-site-preview:
-	@GDC_SITE_PREVIEW_ENV_FILE="$${GDC_SITE_PREVIEW_ENV_FILE:-}" ./scripts/isolated-preview-publish.sh publish "$(site_release_dir)" "$(preview_number)" "$(preview_revision)" "$(preview_backend_image)"
-
-rollback-site-preview:
-	@GDC_SITE_PREVIEW_ENV_FILE="$${GDC_SITE_PREVIEW_ENV_FILE:-}" ./scripts/site-release.sh rollback-preview '' "$(site_publish_prefix)" "$(deploy_host)" "$(deploy_user)"
-
-remove-site-release:
-	@./scripts/site-release.sh remove '' "$(site_publish_prefix)" "$(deploy_host)" "$(deploy_user)"
-
-remove-isolated-site-preview:
-	@GDC_SITE_PREVIEW_ENV_FILE="$${GDC_SITE_PREVIEW_ENV_FILE:-}" ./scripts/isolated-preview-publish.sh remove '' "$(preview_number)" "$(preview_revision)"
-
-test-site-release-paths:
-	@./scripts/test-site-release-paths.sh
-
-test-site-release-verifier:
-	@./scripts/test-site-release-verifier.sh
-
-test-site-publisher: test-site-preview-context test-site-preview-live
-	@./scripts/test-site-publisher.sh
-
-test-site-preview-context: test-verify-removed-site-preview-live
-	@./scripts/test-site-preview-context.sh
-
-.PHONY: verify-removed-site-preview-live test-verify-removed-site-preview-live
-verify-removed-site-preview-live:
-	@preview_number="$(preview_number)" bash ./scripts/verify-removed-site-preview-live.sh
-
-test-verify-removed-site-preview-live:
-	@bash ./scripts/test-verify-removed-site-preview-live.sh
-
-test-site-preview-live:
-	@bash ./scripts/test-site-preview-live.sh
-
-test-site-preview-plan:
-	@python3 ./scripts/test-plan-site-preview.py
-
-test-site-preview-generation:
-	@./scripts/test-site-preview-generation.sh
-
-test-site-preview-endpoints:
-	@./scripts/test-site-preview-endpoints.sh
-
-test-site-preview-platform: site-vendor test-site-release-paths test-site-preview-plan test-site-preview-generation test-site-preview-endpoints test-site-publisher
-	@./scripts/test-public-edge-static-site.sh
-
-.PHONY: test-status-openapi test-public-gpu-freshness test-public-edge-static-site test-site-preview-acceptance
-
-test-status-openapi:
-	@node ./scripts/test-status-openapi.js
-
-test-public-gpu-freshness:
-	@./scripts/test-public-gpu-freshness.sh
-
-test-public-edge-static-site:
-	@./scripts/test-public-edge-static-site.sh
-
-test-site-preview-acceptance: site-vendor
-	@$(MAKE) test-gateway-site-state test-site-release-paths test-site-preview-plan test-site-preview-generation test-site-preview-endpoints test-site-publisher test-status-openapi
-	@node ./scripts/test-software-versions.js
-	@./scripts/test-public-gpu-freshness.sh
-	@./scripts/test-public-edge-static-site.sh
-
-test-preview-isolation:
-	@./scripts/test-preview-isolation.sh
-
-test-preview-lifecycle:
-	@./scripts/test-preview-lifecycle.sh
-
-test-preview-provision:
-	@./scripts/test-preview-provision.sh
-
-test-preview-status-renderer:
-	@./scripts/test-preview-status-renderer.sh
-
-test-preview-frontend-builder:
-	@./scripts/test-preview-frontend-builder.sh
-
-test-isolated-preview-ci:
-	@./scripts/test-isolated-preview-ci.sh
-
-test-isolated-preview-ci-artifact:
-	@./scripts/test-isolated-preview-ci-artifact.sh
-
-test-record-site-preview-deployment:
-	@./scripts/test-record-site-preview-deployment.sh
-
-test-verify-isolated-site-preview-live:
-	@./scripts/test-verify-isolated-site-preview-live.sh
-
-test-prepare-public-preview-inventory:
-	@./scripts/test-prepare-public-preview-inventory.sh
-
-test-node-observation-guard:
-	@./scripts/test-node-observation-guard.sh
-
-test-isolated-preview-runtime-config:
-	@./scripts/test-isolated-preview-runtime-config.sh
-
-test-prepare-isolated-site-preview-artifact:
-	@./scripts/test-prepare-isolated-site-preview-artifact.sh
-
-test-isolated-preview-publish:
-	@./scripts/test-isolated-preview-publish.sh
-
-test-prepare-isolated-preview-composition:
-	@./scripts/test-prepare-isolated-preview-composition.sh
-
-test-edge-install-ownership:
-	@./scripts/test-edge-install-ownership.sh
-
-verify-site-release:
-	@test -d "$(site_release_dir)" || { echo 'run prepare-static-site first' >&2; exit 2; }
-	@./scripts/verify-site-release.sh "$(site_release_dir)" "$(site_origin)"
-
-verify-site-preview-artifact:
-	@./scripts/verify-site-preview-artifact.sh "$(site_release_dir)" "$(preview_revision)"
-
-verify-isolated-preview-ci-artifact:
-	@./scripts/verify-isolated-preview-ci-artifact.sh
-
-verify-isolated-site-preview-live:
-	@./scripts/verify-isolated-site-preview-live.sh
-
-verify-site-preview-live:
-	@./scripts/verify-site-preview-live.sh "$(site_release_dir)" "$(site_publish_prefix)" "$(preview_revision)" "$(site_origin)"
-
-verify-site-preview-endpoints:
-	@./scripts/verify-site-preview-endpoints.sh "$(site_release_dir)" "$(site_publish_prefix)" "$(site_origin)"
-
-.PHONY: smoke-site-preview-acceptance
-
-smoke-site-preview-acceptance:
-	@app_digest="$$(sed -n 's/.*"appDigest":"\([0-9a-f]\{64\}\)".*/\1/p' "$(site_release_dir)/site-build.js")"; test -n "$$app_digest"; GDC_EXPECT_SITE_REVISION="$(preview_revision)" GDC_EXPECT_APP_DIGEST="$$app_digest" GDC_EXPECT_STATUS_PREFIX="/$(preview_number)/status/" GDC_EXPECT_NETWORK_SNAPSHOT=true GDC_EXPECT_GATEWAY_STATE=UNAVAILABLE GDC_EXPECT_CARD_COUNT="$(site_preview_expected_card_count)" GDC_EXPECT_NODE_STATES="$(site_preview_expected_node_states)" node ./scripts/capture-homepage-viewport.mjs "$(preview_origin)/$(preview_number)/" 1280 900 "$(site_release_dir).png" 0
-
-smoke-site-preview:
-	@app_digest="$$(sed -n 's/.*"appDigest":"\([0-9a-f]\{64\}\)".*/\1/p' "$(site_release_dir)/site-build.js")"; test -n "$$app_digest"; GDC_EXPECT_SITE_REVISION="$(preview_revision)" GDC_EXPECT_APP_DIGEST="$$app_digest" node ./scripts/capture-homepage-viewport.mjs "$(site_origin)/$(site_publish_prefix)/" 1280 900 "$(site_release_dir).png" 0
-
-record-site-preview-deployment:
-	@PREVIEW_NUMBER="$(preview_number)" PREVIEW_REVISION="$(preview_revision)" ./scripts/record-site-preview-deployment.sh
-
-site-preview-publish-context:
-	@./scripts/site-preview-context.sh publish
-
-site-preview-cleanup-context:
-	@./scripts/site-preview-context.sh cleanup
+include make/site.mk
 
 .PHONY: test-devshard-two-gateways test-devshard-502-fixture-contract test-devshard-workload test-devshard-transport test-devshard-observe test-devshard-public-workload
 test-devshard-two-gateways: test-devshard-workload
@@ -475,21 +211,27 @@ test-bifrost-gdc-preview-launcher:
 	@./scripts/test-bifrost-gdc-preview-launcher.sh
 
 
-test-ci-gateways: test-command-dependency-contract test-devshard-two-gateways test-devshard-502-fixture-contract test-gateway-settings-deployment test-monitoring-firewall-deployment test-install-inferenced test-bifrost-key-broker test-bifrost-protocol-edge test-bifrost-provision test-bifrost-broker-container test-bifrost-pinned-lifecycle test-bifrost-deployment-contract test-bifrost-gdc-preview-launcher
+# The pinned Bifrost runtime lifecycle is manual-only while Bifrost is suspended
+# on the stand, keep its explicit target for requalification before re-enabling
+test-ci-gateways: test-command-dependency-contract test-devshard-two-gateways test-devshard-502-fixture-contract test-gateway-settings-deployment test-monitoring-firewall-deployment test-monitoring-agent-deployment test-install-inferenced test-bifrost-key-broker test-bifrost-protocol-edge test-bifrost-provision test-bifrost-broker-container test-bifrost-deployment-contract test-bifrost-gdc-preview-launcher
+
+.PHONY: test-monitoring-agent-deployment
+test-monitoring-agent-deployment:
+	@./scripts/test-monitoring-agent-deployment.sh
 
 # Each CI group runs sequentially in its own checkout. In particular, site
 # builders and fixed-port HTTP fixtures must not share a parallel checkout.
 RUNBOOK_CI_GROUPS := bootstrap core site join gateways
-HOST_LIFECYCLE_SHARED_TESTS := test-command-results test-verify-lineage-trust-fresh-boundaries test-verify-state-sync-config test-wait-state-sync-canary test-post-sync-join-helper test-verify-post-sync-join-state test-verify-post-sync-join-state-layouts test-reset-then-join-entry test-join-resume-new-canonical test-join-resume-post-sync-shared test-join-resume-restore-post-sync-refusal test-join-resume-restore-membership test-phase-ml-add-ownership test-node-container-control test-prepare-accelerator-binding test-node-container-lending-docker test-ml-lend-generic-pairs test-ml-lending-two-hosts test-detach-network-ml-host test-validator-ml-lifecycle
+HOST_LIFECYCLE_SHARED_TESTS := test-command-results test-verify-lineage-trust-fresh-boundaries test-verify-state-sync-config test-wait-state-sync-canary test-post-sync-join-helper test-verify-post-sync-join-state test-verify-post-sync-join-state-layouts test-reset-then-join-entry test-join-resume-new-canonical test-join-resume-post-sync-shared test-join-resume-restore-post-sync-refusal test-join-resume-restore-membership test-join-resume-membership-funding test-phase-ml-add-ownership test-node-container-control test-prepare-accelerator-binding test-node-container-lending-docker test-ml-lend-generic-pairs test-ml-lending-two-hosts test-detach-network-ml-host test-validator-ml-lifecycle test-ml-callback-lifecycle
 .PHONY: $(addprefix test-ci-,$(RUNBOOK_CI_GROUPS)) test-ci-layout
-test: test-ci-layout $(addprefix test-ci-,$(RUNBOOK_CI_GROUPS)) $(HOST_LIFECYCLE_SHARED_TESTS) test-host-upgrade-lifecycle
+test: test-ci-layout $(addprefix test-ci-,$(RUNBOOK_CI_GROUPS)) $(HOST_LIFECYCLE_SHARED_TESTS) test-host-upgrade-lifecycle test-clean-join-target-lifecycle
 
 test-ci-layout:
 	@python3 ./scripts/test-runbook-ci.py
 
 test-ci-bootstrap: test-command-dependency-contract test-bootstrap-publication test-network-bootstrap test-core-release-profile test-recovery-contract test-participants-proxy test-network-observer test-registration-failover test-proxy-ingress-layouts test-reconcile-proxy-ingress-remote
 
-test-ci-core: test-command-dependency-contract test-ci-route test-devshard-release test-devshard-artifacts test-gonka-pr-unified-release test-ci-release-helpers test-host-models test-host-upgrade
+test-ci-core: test-command-dependency-contract test-ci-route test-devshard-release test-devshard-artifacts test-gonka-pr-unified-release test-ci-release-helpers test-host-models test-host-upgrade test-ml-callback test-start-ml-transport test-genesis-config-import test-genesis-config-builder test-genesis-candidate test-genesis-software test-verify-genesis test-profile-model-args test-host-special-cli test-model-worker-add test-model-primary-reconfigure test-ops-faucet-isolation test-genesis-runtime-install test-repair-genesis-startup test-replace-unstarted-genesis test-new-genesis-reset-join-gate test-clean-join-empty-generation-parent test-reset-genesis-host test-shared-gpu-layout-renderer
 	@bash ./scripts/test-node-container-lending.sh
 	@bash ./scripts/test-upstream-isolation.sh
 	@python3 ./scripts/test-release-candidate.py
@@ -563,7 +305,7 @@ test-ci-core: test-command-dependency-contract test-ci-route test-devshard-relea
 	@./scripts/test-recovery-readiness-predicate.sh
 	@./scripts/test-capture-poc-snapshot.sh
 
-test-ci-site: test-command-dependency-contract test-isolated-preview-ci-artifact site-js-check test-network-selection site-host-requirements-check test-site-serve test-gateway-site-state test-site-release-verifier test-site-preview-platform
+test-ci-site: test-site-make-isolation test-command-dependency-contract test-isolated-preview-ci-artifact site-js-check test-network-selection site-host-requirements-check test-site-serve test-gateway-site-state test-site-release-verifier test-site-preview-platform
 	@node ./scripts/test-software-versions.js
 	@./scripts/test-gateway-health-probe.sh
 	@./scripts/test-public-traffic-readiness.sh
@@ -600,7 +342,7 @@ test-ci-site: test-command-dependency-contract test-isolated-preview-ci-artifact
 	@./scripts/test-telegram-consumer-probe-loop.sh
 	@$(MAKE) test-telegram-delivery
 
-test-ci-join: test-command-dependency-contract test-register-join-monitoring-targets test-join-monitoring-runtime
+test-ci-join: test-command-dependency-contract test-register-join-monitoring-targets test-join-monitoring-runtime test-clean-join-target-lifecycle test-phase-join-full-sync-export test-compose-optional-second-rpc test-join-identity-ready-resume-dind
 	@bash ./scripts/test-join-model-selection.sh
 	@./scripts/test-genesis-identity-contract.sh
 	@./scripts/test-host-backup-context.sh
@@ -664,6 +406,65 @@ test-ci-join: test-command-dependency-contract test-register-join-monitoring-tar
 test-command-dependency-contract:
 	@./scripts/test-command-dependency-contract.sh
 
+.PHONY: test-genesis-config-import test-genesis-config-builder test-genesis-candidate test-genesis-software test-verify-genesis test-profile-model-args test-host-special-cli test-model-worker-add test-model-primary-reconfigure test-ops-faucet-isolation test-phase-join-full-sync-export test-compose-optional-second-rpc test-join-identity-ready-resume test-join-identity-ready-resume-dind test-repair-genesis-startup test-replace-unstarted-genesis test-new-genesis-reset-join-gate test-clean-join-empty-generation-parent test-reset-genesis-host test-reset-genesis-host-root test-shared-gpu-layout-renderer
+test-genesis-config-import:
+	@bash ./scripts/test-genesis-config-import.sh
+
+test-genesis-config-builder:
+	@bash ./scripts/test-genesis-config-builder.sh
+
+test-genesis-candidate:
+	@bash ./scripts/test-genesis-candidate.sh
+
+test-genesis-software:
+	@bash ./scripts/test-genesis-software.sh
+
+test-verify-genesis:
+	@bash ./scripts/test-verify-genesis.sh
+
+test-profile-model-args:
+	@bash ./scripts/test-profile-model-args.sh
+
+test-host-special-cli:
+	@bash ./scripts/test-host-special-cli.sh
+
+test-model-worker-add:
+	@bash ./scripts/test-model-worker-add.sh
+
+test-model-primary-reconfigure:
+	@bash ./scripts/test-model-primary-reconfigure.sh
+
+test-ops-faucet-isolation:
+	@bash ./scripts/test-ops-faucet-isolation.sh
+
+test-phase-join-full-sync-export:
+	@bash ./scripts/test-phase-join-full-sync-export.sh
+
+test-join-identity-ready-resume:
+	@bash ./scripts/test-join-identity-ready-resume.sh
+
+test-join-identity-ready-resume-dind:
+	@docker build --file test/Dockerfile.host-upgrade --tag gdc-clean-target-dind:local ..
+	@docker run --rm --entrypoint bash gdc-clean-target-dind:local scripts/test-join-identity-ready-resume.sh
+
+test-compose-optional-second-rpc:
+	@bash ./scripts/test-compose-optional-second-rpc.sh
+
+test-repair-genesis-startup:
+	@bash ./scripts/test-repair-genesis-startup.sh
+
+test-replace-unstarted-genesis:
+	@bash ./scripts/test-replace-unstarted-genesis.sh
+
+test-new-genesis-reset-join-gate:
+	@bash ./scripts/test-new-genesis-reset-join-gate.sh
+
+test-clean-join-empty-generation-parent:
+	@bash ./scripts/test-clean-join-empty-generation-parent.sh
+
+test-shared-gpu-layout-renderer:
+	@bash ../devnet/model-layouts/shared-gpu/test.sh
+
 test-gateway-settings-deployment:
 	@./scripts/test-gateway-settings-deployment.sh
 
@@ -674,20 +475,33 @@ test-gateway-readiness:
 test-gateway-readiness-lifecycle:
 	@python3 ./scripts/test-gateway-readiness-lifecycle.py
 
-test-monitoring-firewall-deployment:
+test-gateway-observation:
+	bash scripts/test-gateway-observation.sh
+
+test-gateway-observation-runtime:
+	bash scripts/test-gateway-observation-runtime.sh
+
+test-monitoring-target-reconcile:
+	bash scripts/test-monitoring-target-reconcile.sh
+
+test-monitoring-firewall-deployment: test-monitoring-target-reconcile test-gateway-observation test-gateway-observation-runtime
 	@./scripts/test-monitoring-firewall-deployment.sh
 
 test-install-inferenced:
 	@./scripts/test-install-inferenced.sh
 
 .PHONY: test-host-models
-.PHONY: test-host-upgrade test-host-upgrade-lifecycle
+.PHONY: test-host-upgrade test-host-upgrade-lifecycle test-clean-join-target-lifecycle
 test-host-upgrade:
 	@bash ./scripts/test-host-upgrade.sh
 
 test-host-upgrade-lifecycle:
 	@docker build --file test/Dockerfile.host-upgrade --tag gdc-host-upgrade-test:local ..
 	@docker run --rm --privileged -e GDC_HOST_UPGRADE_DIND=true --entrypoint bash gdc-host-upgrade-test:local scripts/test-host-upgrade-lifecycle.sh
+
+test-clean-join-target-lifecycle:
+	@docker build --file test/Dockerfile.host-upgrade --tag gdc-clean-target-dind:local ..
+	@docker run --rm --privileged -e GDC_CLEAN_TARGET_DIND=true -e DOCKER_DRIVER=vfs --entrypoint bash gdc-clean-target-dind:local scripts/test-join-target-clean-dind.sh
 
 test-host-models: bats-docker-image
 	@docker run --rm --network none --tmpfs /srv/dai:rw,exec -e GDC_HOST_MODELS_FIXTURE=true --entrypoint python3 $(BATS_DOCKER_IMAGE) scripts/test-host-models.py
@@ -710,13 +524,27 @@ edge-integration: site-vendor
 
 # The Bootstrap installer is only exercised in an ephemeral container with a
 # new /srv/dai mount, never against an operator Host
-.PHONY: test-bootstrap-install test-bootstrap-install-root
+.PHONY: test-bootstrap-install test-bootstrap-install-root test-genesis-runtime-install test-genesis-runtime-install-root
 test-bootstrap-install:
 	@docker build --file test/Dockerfile.bootstrap --tag gdc-bootstrap-install-test ..
 	@docker run --rm --network none --tmpfs /srv/dai:rw,exec -e GDC_TEST_DISPOSABLE_ROOT=true gdc-bootstrap-install-test
 
 test-bootstrap-install-root:
 	@python3 ./scripts/test-bootstrap-install.py
+
+test-genesis-runtime-install:
+	@docker build --file test/Dockerfile.bootstrap --tag gdc-genesis-runtime-install-test ..
+	@docker run --rm --network none --tmpfs /srv/dai:rw,exec -e GDC_TEST_DISPOSABLE_ROOT=true --entrypoint make gdc-genesis-runtime-install-test test-genesis-runtime-install-root
+
+test-genesis-runtime-install-root:
+	@bash ./scripts/test-genesis-runtime-install.sh
+
+test-reset-genesis-host:
+	@docker build --file test/Dockerfile.bootstrap --tag gdc-genesis-reset-host-test ..
+	@docker run --rm --network none --tmpfs /srv:rw,exec -e GDC_TEST_DISPOSABLE_ROOT=true --entrypoint make gdc-genesis-reset-host-test test-reset-genesis-host-root
+
+test-reset-genesis-host-root:
+	@bash ./scripts/test-reset-genesis-host.sh
 
 # Bats remains test-only. These two targets exercise the JOIN contracts in a
 # disposable host-shaped container; no production host, key or GPU is used.
@@ -753,7 +581,7 @@ test-recovery-contract: test-recover-incident
 .PHONY: bootstrap-schema-dependencies
 
 bootstrap-schema-dependencies:
-	@python3 -m pip install --disable-pip-version-check jsonschema==4.23.0
+	@python3 -m pip install --disable-pip-version-check --requirement dependencies/bootstrap-schema-requirements.txt
 
 .PHONY: bootstrap-publication-dependencies test-bootstrap-publication test-network-bootstrap test-core-release-profile prepare-bootstrap-release publish-bootstrap-release
 bootstrap_release_dir ?= $(CURDIR)/.data/bootstrap-release
@@ -783,7 +611,7 @@ prepare-bootstrap-release:
 publish-bootstrap-release:
 	@bash ./scripts/publish-bootstrap-release.sh "$(bootstrap_release_dir)" "$(deploy_host)" "$(deploy_user)"
 
-.PHONY: test-command-results test-post-sync-join-helper test-phase-ml-add-ownership test-phase-ml-remove-ownership test-phase-ml-status test-phase-node-stop-lifecycle test-node-container-control test-node-container-lending-docker test-prepare-accelerator-binding test-reset-then-join-entry test-verify-lineage-trust-fresh-boundaries test-verify-state-sync-config test-wait-state-sync-canary test-join-resume-new-canonical test-join-resume-post-sync-shared test-join-resume-restore-post-sync-refusal test-join-resume-restore-membership test-ml-lend-generic-pairs test-ml-lending-two-hosts test-detach-network-ml-host test-wait-dapi-worker-removal test-validator-ml-lifecycle test-read-lent-ml-record test-two-host-lifecycle-locks test-pinned-dapi-worker-removal test-host-lifecycle
+.PHONY: test-command-results test-post-sync-join-helper test-phase-ml-add-ownership test-phase-ml-remove-ownership test-phase-ml-status test-phase-node-stop-lifecycle test-node-container-control test-node-container-lending-docker test-prepare-accelerator-binding test-reset-then-join-entry test-verify-lineage-trust-fresh-boundaries test-verify-state-sync-config test-wait-state-sync-canary test-join-resume-new-canonical test-join-resume-post-sync-shared test-join-resume-restore-post-sync-refusal test-join-resume-restore-membership test-join-resume-membership-funding test-ml-lend-generic-pairs test-ml-lending-two-hosts test-detach-network-ml-host test-wait-dapi-worker-removal test-validator-ml-lifecycle test-read-lent-ml-record test-two-host-lifecycle-locks test-pinned-dapi-worker-removal test-host-lifecycle
 test-command-results:
 	@bash ./scripts/test-command-results.sh
 
@@ -817,6 +645,30 @@ test-ml-lend-generic-pairs:
 test-ml-lending-two-hosts:
 	@bash ./scripts/test-ml-lending-two-hosts.sh
 
+.PHONY: test-ml-callback
+test-ml-callback:
+	@bash ./scripts/test-ml-callback.sh
+
+.PHONY: test-start-ml-transport
+test-start-ml-transport:
+	@bash ./scripts/test-start-ml-transport.sh
+
+.PHONY: test-mlnode-concurrency
+test-mlnode-concurrency:
+	@bash ./scripts/test-mlnode-concurrency.sh
+
+test-ci-core: test-mlnode-concurrency
+
+.PHONY: test-mlnode-concurrency-install test-mlnode-concurrency-install-root
+test-mlnode-concurrency-install:
+	@docker build --file test/Dockerfile.bootstrap --tag gdc-mlnode-concurrency-test ..
+	@docker run --rm --network none --tmpfs /srv/dai:rw,exec -e GDC_TEST_DISPOSABLE_ROOT=true --entrypoint make gdc-mlnode-concurrency-test test-mlnode-concurrency-install-root
+
+test-mlnode-concurrency-install-root:
+	@bash ./scripts/test-mlnode-concurrency.sh --install
+
+test-host-lifecycle: test-mlnode-concurrency-install
+
 test-detach-network-ml-host:
 	@bash ./scripts/test-detach-network-ml-host.sh
 
@@ -835,7 +687,17 @@ test-two-host-lifecycle-locks:
 test-pinned-dapi-worker-removal: bats-docker-image
 	@bash ./scripts/test-pinned-dapi-worker-removal.sh
 
-test-host-lifecycle: $(HOST_LIFECYCLE_SHARED_TESTS) test-join-resume-caught-up-canary test-phase-join-caught-up-lineage test-phase-ml-remove-ownership test-phase-ml-status test-phase-node-stop-lifecycle test-wait-dapi-worker-removal test-read-lent-ml-record test-two-host-lifecycle-locks test-pinned-dapi-worker-removal
+test-host-lifecycle: $(HOST_LIFECYCLE_SHARED_TESTS) test-join-resume-caught-up-canary test-phase-join-caught-up-lineage test-phase-ml-remove-ownership test-phase-ml-status test-phase-node-stop-lifecycle test-wait-dapi-worker-removal test-read-lent-ml-record test-two-host-lifecycle-locks test-pinned-dapi-worker-removal test-host-peers-lifecycle
+
+.PHONY: test-host-peers-lifecycle
+test-host-peers-lifecycle:
+	@docker build --file test/Dockerfile.host-upgrade --tag gdc-host-peers-test:local ..
+	@docker run --rm --privileged -e GDC_PEERS_DIND=true --entrypoint bash gdc-host-peers-test:local scripts/test-host-peers-lifecycle.sh
+
+.PHONY: test-ml-callback-lifecycle
+test-ml-callback-lifecycle:
+	@docker build --file test/Dockerfile.host-upgrade --tag gdc-ml-callback-test:local ..
+	@docker run --rm --privileged -e GDC_ML_CALLBACK_DIND=true --entrypoint bash gdc-ml-callback-test:local scripts/test-ml-callback-lifecycle.sh
 
 test-reset-then-join-entry:
 	@bash ./scripts/test-reset-then-join-entry.sh
@@ -863,6 +725,9 @@ test-join-resume-restore-post-sync-refusal:
 
 test-join-resume-restore-membership:
 	@bash ./scripts/test-join-resume-restore-membership.sh
+
+test-join-resume-membership-funding:
+	@bash ./scripts/test-join-resume-membership-funding.sh
 
 test-join-resume-caught-up-canary:
 	@bash ./scripts/test-join-resume-caught-up-canary.sh

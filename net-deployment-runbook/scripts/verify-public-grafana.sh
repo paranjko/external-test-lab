@@ -68,10 +68,12 @@ dashboard_panel_inventory() {
     | ($panel.fieldConfig.defaults.noValue // "") as $novalue
     | $panel.targets[]?
     | select((.expr // "") != "")
+    # Board filters default to All, which Grafana sends as the regex .*
+    | (.expr | gsub("\\$[A-Za-z_][A-Za-z0-9_]*"; ".*")) as $expr
     | [$dashboard, ($panel.id | tostring), ($panel.title + " [" + (.refId // "A") + "]"),
        (if $novalue != "" then "explained" else "unexplained" end),
-       .expr,
-       (.expr | @base64)]
+       $expr,
+       ($expr | @base64)]
     | @tsv'
 }
 
@@ -176,7 +178,7 @@ done <"$expected_targets"
 # mount or a skipped reconcile keeps an older definition online while the
 # repository already carries the new one; compare the served definition with
 # the committed file before judging its panels.
-for dashboard in gdc-network gdc-inference gdc-overview gdc-chain; do
+for dashboard in gdc-network gdc-inference gdc-overview gdc-chain gdc-components; do
   curl -fsS "https://$GRAFANA_HOST/api/dashboards/uid/$dashboard" >"$RUN/$dashboard.json"
   verify_dashboard_matches_source "$ROOT/04-ops/edge-node/public-grafana/dashboards/$dashboard.json" <"$RUN/$dashboard.json" \
     || die "public Grafana dashboard $dashboard differs from the committed definition"
@@ -195,17 +197,16 @@ done
 cat >"$RUN/required-panel-expressions.txt" <<'EOF'
 max(cometbft_consensus_height)
 sum(up{job="gonka-node"})
-100 - avg by(host)(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100
+count(max by (host) (up{job="host"}) == 1)
 min(up{job="gateway"})
-time() - max(gdc_gateway_readiness_observed_timestamp_seconds)
-max by (gateway) (devshard_gateway_capacity_scale) * 100
+max by (gateway) (devshard_gateway_capacity_scale) * 100 and on (gateway) (max by (gateway) (gdc_chain_gateway_working) == 1)
 EOF
 # A pinned expression that no longer appears on any board keeps this gate green
 # while measuring nothing. Prove the pin before trusting the value it returns.
 while IFS= read -r expression; do
   [[ -n "$expression" ]] || continue
   pinned_panel_found=false
-  for dashboard in gdc-network gdc-inference gdc-overview gdc-chain; do
+  for dashboard in gdc-network gdc-inference gdc-overview gdc-chain gdc-components; do
     if verify_required_expression_on_board "$expression" <"$RUN/$dashboard.json" >/dev/null; then
       pinned_panel_found=true
       break
@@ -275,7 +276,7 @@ done
 # declares that state with a noValue text; an undeclared empty panel is a
 # deployment failure, whatever the browser renders.
 : >"$RUN/panel-inventory.tsv"
-for dashboard in gdc-network gdc-inference gdc-overview gdc-chain; do
+for dashboard in gdc-network gdc-inference gdc-overview gdc-chain gdc-components; do
   dashboard_panel_inventory "$dashboard" <"$RUN/$dashboard.json" >>"$RUN/panel-inventory.tsv"
 done
 cut -f6 "$RUN/panel-inventory.tsv" >"$RUN/panel-inventory.b64"
@@ -385,7 +386,7 @@ cat >"$RUN/finalize.md" <<EOF
 
 - Network: $NETWORK_URL
 - Inference: $INFERENCE_URL
-- Dashboards: gdc-network, gdc-inference, gdc-overview, gdc-chain match the committed definitions
+- Dashboards: gdc-network, gdc-inference, gdc-overview, gdc-chain, gdc-components match the committed definitions
 - Expected Prometheus targets: $(wc -l <"$expected_targets") are up; linked GPU inventory is fresh.
 - Prometheus panel expressions: $(wc -l <"$RUN/required-panel-expressions.txt") returned live data.
 - Served panels: $(wc -l <"$RUN/panel-inventory.tsv") judged, $(wc -l <"$RUN/explained-empty-panels.txt") empty and explained, none empty and unexplained.

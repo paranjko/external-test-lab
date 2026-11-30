@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-usage() { echo "Usage: $0 --inventory FILE --output-dir DIR" >&2; }
-INVENTORY=''; OUTPUT=''
+usage() { echo "Usage: $0 --inventory FILE --output-dir DIR [--faucet-only]" >&2; }
+INVENTORY=''; OUTPUT=''; FAUCET_ONLY=false
 while (($#)); do case "$1" in
   --inventory) INVENTORY="$2"; shift 2 ;;
   --output-dir) OUTPUT="$2"; shift 2 ;;
+  --faucet-only) FAUCET_ONLY=true; shift ;;
   *) usage; exit 2 ;;
 esac; done
 [[ -n "$INVENTORY" && -n "$OUTPUT" ]] || { usage; exit 2; }
@@ -14,8 +15,18 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/lib.sh"
 load_env "$INVENTORY"
 load_topology
+monitoring_only() { [[ " ${GDC_MONITORING_ONLY_NODES:-} " == *" $1 "* ]]; }
+for node in ${GDC_MONITORING_ONLY_NODES:-}; do
+  topology_contains_node "$node" || die "monitoring-only host is outside inventory: $node"
+done
 source "$ROOT/scripts/profile.sh"
 load_profiles
+if [[ "$FAUCET_ONLY" == true ]]; then
+  mkdir -p "$OUTPUT"
+  write_env "$OUTPUT/.env" "INFERENCED_IMAGE=$INFERENCED_IMAGE"
+  printf 'READY rendered isolated faucet Compose inputs\n'
+  exit 0
+fi
 GATEWAY_VERSION="${GDC_GATEWAY_VERSION:-$DEVSHARD_PROTOCOL_VERSION}"
 [[ "$GATEWAY_VERSION" =~ ^v[345]$ ]] || { echo 'GDC_GATEWAY_VERSION must be v3, v4 or v5' >&2; exit 2; }
 # Builder and Compose must select the same protocol-specific local image.
@@ -35,11 +46,21 @@ grafana_public_dashboard_share_uid="${GDC_GRAFANA_PUBLIC_DASHBOARD_SHARE_UID:-5f
 grafana_public_dashboard_token="${GDC_GRAFANA_PUBLIC_DASHBOARD_TOKEN:-321a0d961e7f4b4ea6da843777c032eb}"
 mkdir -p "$OUTPUT"
 target_root="$OUTPUT/prometheus/targets/static"
-mkdir -p "$target_root/host" "$target_root/cadvisor" "$target_root/gonka-node" "$target_root/public-node-endpoints"
+mkdir -p "$target_root/host" "$target_root/cadvisor" "$target_root/gonka-node" "$target_root/public-node-endpoints" "$target_root/devshard-host"
+# This directory is generated inventory, not JOIN discovery. A repeated render
+# must remove a host/service that no longer belongs to the configured role.
+for job in host cadvisor gonka-node public-node-endpoints devshard-host; do
+  [[ ! -L "$target_root/$job" ]] || die 'refusing symlinked generated targets'
+  for target_file in "$target_root/$job/"*.json; do
+    [[ -f "$target_file" && ! -L "$target_file" ]] || continue
+    rm -- "$target_file"
+  done
+done
+printf '%s\n' "${GDC_MONITORING_RETIRED_HOSTS:-}" >"$OUTPUT/prometheus/retired-hosts.txt"
 
 write_target() {
   local job="$1" name="$2" address="$3" labels="$4" output
-  [[ "$job" =~ ^(host|cadvisor|gonka-node|public-node-endpoints)$ ]] || die "invalid Prometheus target job: $job"
+  [[ "$job" =~ ^(host|cadvisor|gonka-node|public-node-endpoints|devshard-host)$ ]] || die "invalid Prometheus target job: $job"
   [[ "$name" =~ ^[A-Za-z0-9._-]+$ ]] || die "invalid Prometheus target name: $name"
   output="$target_root/$job/$name.json"
   jq -cn --arg address "$address" --argjson labels "$labels" \
@@ -69,6 +90,17 @@ while IFS= read -r gateway_metrics_node; do
   topology_contains_node "$gateway_metrics_node" \
     || { echo "GDC_GATEWAY_METRICS_TARGETS names a node outside the inventory: $gateway_metrics_node" >&2; exit 2; }
 done < <(jq -r '.[].node' <<<"$gateway_metrics_targets")
+# Optional multi-version observation is independent of the legacy serving
+# gateway selection. Render one restricted fragment per host from this map.
+observation_targets="${GDC_GATEWAY_OBSERVATION_TARGETS:-}"
+if [[ -n "$observation_targets" ]]; then
+  bash "$ROOT/04-ops/render-gateway-observation.sh" "$observation_targets" "$GENESIS_NODE" "$MONITORING_CIDR" >/dev/null
+  mkdir -p "$OUTPUT/gateway-observation"
+  while IFS= read -r node; do
+    topology_contains_node "$node" || die "gateway observation host is outside inventory: $node"
+    bash "$ROOT/04-ops/render-gateway-observation.sh" "$observation_targets" "$node" "$MONITORING_CIDR" >"$OUTPUT/gateway-observation/$node.caddy"
+  done < <(jq -r '.[].node' <<<"$observation_targets" | sort -u)
+fi
 write_env "$OUTPUT/.env" \
   "SITE_HOST=$SITE_HOST" "API_HOST=$API_HOST" "GRAFANA_HOST=$GRAFANA_HOST" "ACME_EMAIL=${ACME_EMAIL:-}" \
   "TELEGRAM_BOT_URL=$telegram_bot_url" "GATEWAY_PUBLIC_HOST=$gateway_public_host" "PUBLIC_EDGE_CIDR=$PUBLIC_EDGE_CIDR" \
@@ -150,9 +182,11 @@ jq -n --arg chain "$CHAIN_ID" --arg model "$MODEL_ID" --arg gateway "https://$AP
   --arg direct "http://$gateway_public_host:8082/v1" --arg telegram "$telegram_bot_url" \
   --arg grafanaNetwork "https://$GRAFANA_HOST/d/gdc-network/gonka-devnet-network?orgId=1&from=now-24h&to=now&timezone=utc&kiosk" \
   --arg grafanaInference "https://$GRAFANA_HOST/d/gdc-inference/gonka-devnet-inference?orgId=1&from=now-24h&to=now&timezone=utc&kiosk" \
+  --arg grafanaOverview "https://$GRAFANA_HOST/d/gdc-overview/gonka-devnet-community-overview?orgId=1&from=now-24h&to=now&timezone=utc&kiosk" \
   --arg grafanaChain "https://$GRAFANA_HOST/d/gdc-chain/gonka-devnet-chain?orgId=1&from=now-6h&to=now&timezone=utc&kiosk" \
+  --arg grafanaComponents "https://$GRAFANA_HOST/d/gdc-components/gonka-devnet-components?orgId=1&from=now-24h&to=now&timezone=utc&kiosk" \
   --arg gatewayNode "$GATEWAY_NODE" --arg chainRpcHost "$(node_public_host "$GENESIS_NODE")" --argjson nodes "$nodes" --argjson validators "$validators" --argjson nodeCatalog "$node_catalog" \
-  '{chainId:$chain,model:$model,apiBase:$gateway,gatewayApiBase:$gateway,directMlApiBase:$direct,telegramBot:$telegram,grafanaNetwork:$grafanaNetwork,grafanaInference:$grafanaInference,grafanaChain:$grafanaChain,gatewayNode:$gatewayNode,chainRpcHost:$chainRpcHost,nodes:$nodes,nodeCatalog:$nodeCatalog,validators:$validators}' \
+  '{chainId:$chain,model:$model,apiBase:$gateway,gatewayApiBase:$gateway,directMlApiBase:$direct,telegramBot:$telegram,grafanaNetwork:$grafanaNetwork,grafanaInference:$grafanaInference,grafanaChain:$grafanaChain,grafanaOverview:$grafanaOverview,grafanaComponents:$grafanaComponents,gatewayNode:$gatewayNode,chainRpcHost:$chainRpcHost,nodes:$nodes,nodeCatalog:$nodeCatalog,validators:$validators}' \
   | sed '1s/^/window.GDC_CONFIG = /;$s/$/;/' >"$OUTPUT/config.js"
 
 write_env "$OUTPUT/network-observer.env" \
@@ -232,6 +266,12 @@ CADDY
     rewrite * /api/v1/query?query=max_over_time(timestamp(gdc_component_info)%5B24h%3A15s%5D)
     reverse_proxy 127.0.0.1:9099
   }
+  # Gateway load for the site: request rate, in-flight requests and the last
+  # hour of outcomes per gateway. One fixed query; the query API stays private.
+  handle /status/gateway-traffic {
+    rewrite * /api/v1/query?query=label_replace(sum%20by%20(gateway,host)(rate(devshard_gateway_requests_total%5B5m%5D)),%22m%22,%22rps%22,%22%22,%22%22)%20or%20label_replace(sum%20by%20(gateway,host)(devshard_gateway_inflight_requests),%22m%22,%22inflight%22,%22%22,%22%22)%20or%20label_replace(sum%20by%20(gateway,host)(increase(devshard_gateway_requests_total%7Boutcome%3D%22success%22%7D%5B1h%5D)),%22m%22,%22ok_1h%22,%22%22,%22%22)%20or%20label_replace(sum%20by%20(gateway,host)(increase(devshard_gateway_requests_total%7Boutcome%21%3D%22success%22%7D%5B1h%5D)),%22m%22,%22fail_1h%22,%22%22,%22%22)
+    reverse_proxy 127.0.0.1:9099
+  }
   # Unlike retained software inventory, DevShard identity is a current process
   # observation. Return its source time, discard failed/stale/future collectors.
   handle /status/devshard-runtime {
@@ -297,6 +337,15 @@ YAML
     [[ -n "$ml_address" ]] || die "cannot resolve monitoring address for GPU host $ml_host"
     write_target host "$ml_host" "$ml_address:9101" "$(jq -cn --arg host "$ml_host" --arg validator "$node" '{host:$host,validator:$validator}')"
   done
+  # Hosts whose accelerator does not serve inference keep host metrics, not GPU telemetry.
+  if [[ -n "${GDC_MONITORING_NO_GPU_HOSTS:-}" ]]; then
+    no_gpu_hosts=''
+    for node in $GDC_MONITORING_NO_GPU_HOSTS; do
+      [[ "$node" =~ ^[A-Za-z0-9_-]+$ ]] || die "invalid GDC_MONITORING_NO_GPU_HOSTS entry: $node"
+      no_gpu_hosts+="${no_gpu_hosts:+|}$node"
+    done
+    printf "    metric_relabel_configs:\n      - source_labels: [host, __name__]\n        regex: '(%s);gdc_nvidia_.*'\n        action: drop\n" "$no_gpu_hosts"
+  fi
   cat <<'YAML'
   - job_name: cadvisor
     file_sd_configs:
@@ -330,7 +379,21 @@ YAML
           - /etc/prometheus/targets/join/gonka-node/*.json
 YAML
   for node in "${GDC_NODES[@]}"; do
+    monitoring_only "$node" && continue
     write_target gonka-node "$node" "$(node_public_host "$node"):26660" "$(jq -cn --arg host "$node" '{host:$host}')"
+  done
+  # Each chain Host publishes its DevShard host metrics on its public edge.
+  cat <<'YAML'
+  - job_name: devshard-host
+    scheme: https
+    metrics_path: /devshard/metrics
+    file_sd_configs:
+      - files:
+          - /etc/prometheus/targets/static/devshard-host/*.json
+YAML
+  for node in "${GDC_NODES[@]}"; do
+    monitoring_only "$node" && continue
+    write_target devshard-host "$node" "$(node_public_host "$node"):443" "$(jq -cn --arg host "$node" '{host:$host}')"
   done
   cat <<'YAML'
   - job_name: chain-poller
@@ -354,6 +417,7 @@ YAML
 YAML
   for node in "${GDC_NODES[@]}"; do
     # node_url can point the genesis node at the public edge; probe the node itself.
+    monitoring_only "$node" && continue
     url="https://$(node_public_host "$node")"
     write_target public-node-endpoints "$node-rpc" "$url/chain-rpc/status" "$(jq -cn --arg host "$node" '{host:$host,kind:"rpc"}')"
     write_target public-node-endpoints "$node-lcd" "$url/chain-api/cosmos/base/tendermint/v1beta1/node_info" "$(jq -cn --arg host "$node" '{host:$host,kind:"lcd"}')"
@@ -364,10 +428,18 @@ YAML
     metrics_path: /ops-gateway-metrics
     static_configs:
 YAML
+if [[ -n "$observation_targets" ]]; then
+  while IFS=$'\t' read -r gateway_id gateway_node; do
+    printf "      - targets: ['%s:443']\n        labels: {gateway: '%s', host: '%s', __metrics_path__: '/ops-gateways/%s/metrics'}\n" \
+      "$(node_public_host "$gateway_node")" "$gateway_id" "$gateway_node" "$gateway_id"
+  done < <(jq -r '.[] | [.id, .node] | @tsv' <<<"$observation_targets")
+else
 while IFS=$'\t' read -r gateway_id gateway_node; do
   printf "      - targets: ['%s:443']\n        labels: {gateway: '%s', host: '%s'}\n" \
     "$(node_public_host "$gateway_node")" "$gateway_id" "$gateway_node"
 done < <(jq -r '.[] | [.id, .node] | @tsv' <<<"$gateway_metrics_targets")
+fi
+if [[ -z "$observation_targets" ]]; then
 cat <<YAML
   - job_name: gateway-admission-route
     scheme: https
@@ -392,6 +464,9 @@ cat <<YAML
     static_configs:
       - targets: ['host.docker.internal:8081']
         labels: {host: '$GATEWAY_NODE'}
+YAML
+fi
+cat <<YAML
   - job_name: telegram-consumer
     scheme: https
     metrics_path: /ops-telegram-metrics
@@ -406,14 +481,33 @@ YAML
 mkdir -p "$OUTPUT/chain-poller"
 {
   printf 'nodes:\n'
-  for node in "${GDC_NODES[@]}"; do printf '  %s: https://%s\n' "$node" "$(node_public_host "$node")"; done
-  printf 'chain_sources: [%s]\n' "$(IFS=,; echo "${GDC_NODES[*]}")"
+  for node in "${GDC_NODES[@]}"; do
+    monitoring_only "$node" && continue
+    printf '  %s: https://%s\n' "$node" "$(node_public_host "$node")"
+  done
+  chain_nodes=()
+  for node in "${GDC_NODES[@]}"; do monitoring_only "$node" || chain_nodes+=("$node"); done
+  printf 'chain_sources: [%s]\n' "$(IFS=,; echo "${chain_nodes[*]}")"
   printf 'gateways:\n'
+  if [[ -n "$observation_targets" ]]; then
+    while IFS=$'\t' read -r gateway_id gateway_node; do
+      printf '  %s: https://%s/ops-gateways/%s/status\n' "$gateway_id" "$(node_public_host "$gateway_node")" "$gateway_id"
+    done < <(jq -r '.[] | [.id, .node] | @tsv' <<<"$observation_targets")
+  else
   for pair in ${GDC_OPS_GATEWAY_STATUS_URLS:-default=https://$API_HOST/v1/status}; do
     [[ "$pair" =~ ^[A-Za-z0-9_-]+=https://[^[:space:]]+$ ]] || die "invalid GDC_OPS_GATEWAY_STATUS_URLS entry: $pair"
     printf '  %s: %s\n' "${pair%%=*}" "${pair#*=}"
   done
-  printf 'intervals: {nodes: 15, blocks: 3, chain: 30, slow: 300}\ntimeout: 8\nmax_block_catchup: 30\n'
+  fi
+  # Optional names for escrow creator wallets, "name=address" pairs; unnamed ones keep a short address.
+  if [[ -n "${GDC_OPS_ESCROW_CREATORS:-}" ]]; then
+    printf 'escrow_creators:\n'
+    for pair in $GDC_OPS_ESCROW_CREATORS; do
+      [[ "$pair" =~ ^[A-Za-z0-9_-]+=gonka1[a-z0-9]{38}$ ]] || die "invalid GDC_OPS_ESCROW_CREATORS entry: $pair"
+      printf '  %s: %s\n' "${pair%%=*}" "${pair#*=}"
+    done
+  fi
+  printf 'intervals: {nodes: 15, blocks: 3, chain: 30, slow: 300, escrow: 120, devshard: 15, devshard_escrows: 60}\ntimeout: 8\nmax_block_catchup: 30\n'
 } >"$OUTPUT/chain-poller/config.yml"
 
 echo "$OUTPUT"
