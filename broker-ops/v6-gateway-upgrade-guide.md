@@ -1,29 +1,84 @@
-# Devshard gateway v6.0.1
+# Devshard gateway v6.0.3
 
 Image:
 ```text
-ghcr.io/gonka-ai/devshard-gateway:mainnet-v0.2.16-v6.0.1
+ghcr.io/gonka-ai/devshard-gateway:mainnet-v0.2.16-v6.0.3
 ```
 
 Pinned digest:
 ```text
-ghcr.io/gonka-ai/devshard-gateway@sha256:c76de1bdc341273fa749597294b9b4db807c29821959424351cd171cdfd08e0f
+ghcr.io/gonka-ai/devshard-gateway@sha256:fbb20c401311b2a0bc37493dd54d374954e3df62fb7a26e64b242f83e13c52b6
 ```
 Session protocol: `v6`. Route: `/devshard/v6`.
 
-Pin the digest: the `-latest` tag moves. `mainnet-v0.2.16-v6.0.0` is
-devshardctl, a different program with its own store.
+Pin the digest: the `-latest` tag moves. `mainnet-v0.2.16-v6.0.3-rc2` is the
+same image. `mainnet-v0.2.16-v6.0.0` is devshardctl, a different program with
+its own store.
 
-## From a v6 release candidate
+## From v6.0.1
 
-The store, environment and settings stay. Only the image changes.
+The store, environment and settings stay. Only the image changes. The same
+steps apply from a v6 release candidate.
 
-1. Pick the moment: no confirmation PoC running, and the escrows of the
-   previous epoch already settled (no row with that `chain_epoch` left in
+The commands use the admin address and key of your gateway:
+```bash
+A="http://127.0.0.1:${GATEWAY_V6_PORT:?required}"
+H="Authorization: Bearer ${DEVSHARD_ADMIN_API_KEY:?required}"
+```
+
+### What is new
+
+- **Request bodies: a share per API key.** Bodies being read and parsed still
+  share 128 MiB (`max_buffered_request_bytes`). One caller may now hold 32 MiB
+  of it (`max_buffered_request_bytes_per_caller`). A body past the share is
+  answered 429 with `Retry-After`. A caller is one API key; all keyless
+  requests together are one caller; the admin key takes no share. Requests
+  that wait for a slot or are being served hold none of it.
+  **A front that sends all traffic with one key is one caller.** If it gets
+  429 `this caller already has as many request bodies in flight…`, raise the
+  share to the whole budget:
+```bash
+curl -fsS -X POST "$A/v1/admin/settings" -H "$H" -H 'Content-Type: application/json' \
+  -d '{"max_buffered_request_bytes_per_caller":134217728}'
+```
+- **Queued bodies are bounded.** Requests waiting for a slot hold at most
+  4 GiB of bodies together (`max_queued_request_bytes`). A request past it is
+  refused at once with 503 and `Retry-After: 1`, counted as
+  `devshard_gateway_limit_rejections_total{reason="queue_bytes"}`.
+- **New request caps, answered 400:**
+  - more than 256 entries in `tools` (`tools_max_count`);
+  - more than 4096 bytes of distinct regular-expression text in one request
+    (`pattern_budget_bytes`): `pattern` and `patternProperties` keys in tool
+    parameters, `response_format` and `structured_outputs` schemas,
+    `structured_outputs.regex` and `whitespace_pattern`;
+  - more than 65,536 members in one JSON object or array.
+
+  The first two are per-model filters (`PUT /v1/admin/filters/{model}`):
+  1–256 and 1–8192.
+- **Longer conversations.** `messages` takes 32,768 entries instead of 2,048.
+- **Temp escrows are refilled.** When the temp escrows run out of money in the
+  window before the epoch switch, the planner buys more of them. v6.0.1 bought
+  the temp escrows once and nothing more inside that window.
+- **No `host_load_mode`.** Only `v6.0.3-rc1` had it. A stored value is dropped
+  at start, and a settings write that names it is answered 400.
+
+### Upgrade
+
+1. Pick the moment: no confirmation PoC running
+   (`is_confirmation_poc_active` is `false` in
+   `https://rpc.gonka.gg/v1/epochs/latest`), and the escrows of the previous
+   epoch already settled (no row with that `chain_epoch` left in
    `GET /v1/admin/devshards`). On restart the gateway reattaches every
    escrow, and large hosts limit attaches: the first 10–15 minutes serve
    slower.
-2. Save the Compose file, the current image digest and the admin settings.
+2. Save the Compose file, the current image digest, the admin settings and
+   the logs of the running container. Recreating the container deletes its
+   logs.
+```bash
+curl -fsS "$A/v1/admin/settings" -H "$H" > settings-before-v6.0.3.json
+docker compose -f docker-compose.yml -f docker-compose.v6.yml \
+  logs --no-color --since 6h gateway-v6 | gzip > gateway-before-v6.0.3.log.gz
+```
 3. Put the pinned digest into the service and recreate only it. Clients get
    connection errors for about 30 seconds.
 ```bash
@@ -31,14 +86,73 @@ docker compose -f docker-compose.yml -f docker-compose.v6.yml pull gateway-v6
 docker compose -f docker-compose.yml -f docker-compose.v6.yml \
   up -d --no-deps --no-build gateway-v6
 ```
-4. Check the log for `gateway started` with `version v6`, the same escrows in
-   `GET /v1/admin/devshards`, the same admin settings, and chat through the
-   front.
-5. Every `rotation_models_json` entry must have `"amount": 2500000000` and
-   `"temp_count": 4`. If yours differ, post the full array with these values
-   through `POST /v1/admin/settings` and mirror it into the environment.
+4. Check:
+   - `docker inspect --format '{{.Config.Image}}' <container>` shows the
+     pinned digest. The log line `gateway started` and `/v1/status` say
+     `version v6` on both releases.
+   - The same escrows in `GET /v1/admin/devshards` and the same admin
+     settings as in the saved file.
+   - Chat through the front on every offered model: non-stream, SSE and a
+     tool call.
+   - `GET /api/v1/epochs` answers on the accounting port.
+   - Over the first hour: 400, 429 and 503 at the front against the hour
+     before, and `devshard_gateway_limit_rejections_total` by `reason`.
+5. The required settings have not changed. Check that they hold:
+   - **Automatic settlement inside the current epoch is disabled and
+     settlement of the previous epoch is enabled:**
+     `DEVSHARD_ESCROW_ROTATION_SETTLEMENT_ENABLED: "false"` and
+     `DEVSHARD_ESCROW_ROTATION_PREVIOUS_EPOCH_SETTLEMENT_ENABLED: "true"`.
+   - **The accounting API is enabled:** `DEVSHARD_STATS_ENABLED: "true"`.
+   - **Every escrow is 2.5 GNK and every model keeps 4 temp escrows:**
+     `"amount": 2500000000` and `"temp_count": 4` in every
+     `rotation_models_json` entry. If yours differ, post the full array with
+     these values through `POST /v1/admin/settings` and mirror it into the
+     environment.
 
-Rollback: put the previous digest back and run the same `up`.
+### Rollback
+
+Put the v6.0.1 digest back and run the same `up`, at a moment picked as in
+step 1 and with the logs saved first:
+```text
+ghcr.io/gonka-ai/devshard-gateway@sha256:c76de1bdc341273fa749597294b9b4db807c29821959424351cd171cdfd08e0f
+```
+The store needs no change. v6.0.1 ignores the two new limits if they were
+written to the settings. A model filter stored with `tools_max_count` or
+`pattern_budget_bytes` is unreadable to v6.0.1: that model runs its built-in
+filters until the setting is replaced or deleted.
+
+## Host lists
+
+`participants` in the admin settings keeps hosts out of client traffic. It
+holds lists of host addresses for all models, or for one model under
+`models.<MODEL_ID>.participants`. A list a model names replaces the network
+list for that model.
+
+- **`trust`.** When it is not empty, only its hosts get client traffic and the
+  nonces of the others are burned. An empty `trust` routes to every host.
+  Check the list after every epoch switch: a new host that is not in it gets
+  no traffic.
+- **`shadow`.** Its hosts get probes instead of client traffic. A probe
+  repeats a queued client request and is paid from your escrows; the probe
+  rate follows the host's share of slots. **Keep at most 2–3 hosts in
+  `shadow`, and never a host with a large share of a model's weight.** Exclude
+  the others through `trust`. With seven hosts that held most of one model's
+  slots in `shadow`, probes rose from about 900 to 18,000 per 10 minutes, the
+  process reached its memory limit and the other models stopped serving
+  normally.
+- **A narrow `trust` needs more escrows.** It leaves each escrow few usable
+  slots, and the planner sizes the pool by money, not by trusted slots. Raise
+  `target_count` for that model.
+
+Write the lists with `POST /v1/admin/settings` only. A `PUT` without
+`participants` clears them, and a cleared `trust` routes to every host again.
+Do not send `"models": {"<MODEL_ID>": null}`: it drops the model's whole
+block.
+```bash
+curl -fsS -X POST "$A/v1/admin/settings" -H "$H" -H 'Content-Type: application/json' \
+  -d '{"models":{"<MODEL_ID>":{"participants":{"trust":["gonka1...","gonka1..."],"shadow":[]}}}}'
+```
+`GET /v1/admin/state` shows the lists every model runs under.
 
 ## From 4.2.0
 
@@ -106,7 +220,7 @@ deployment environment. Add `docker-compose.v6.yml`:
 ```yaml
 services:
   gateway-v6:
-    image: ghcr.io/gonka-ai/devshard-gateway@sha256:c76de1bdc341273fa749597294b9b4db807c29821959424351cd171cdfd08e0f
+    image: ghcr.io/gonka-ai/devshard-gateway@sha256:fbb20c401311b2a0bc37493dd54d374954e3df62fb7a26e64b242f83e13c52b6
     restart: unless-stopped
     stop_grace_period: 30s
     environment:
