@@ -38,13 +38,13 @@ The list of changes selects the checks of steps 3 and 4. Unit tests, integration
 |---|---|---|---|
 | 1 | Stand check | less than 1 | the public dashboards at [grafana.gonka-dev.net](https://grafana.gonka-dev.net) |
 | 2 | Rollout and smoke | 1 to 2 | the governance vote and, if the release needs it, the container update; the smoke requests are sent by hand until the regression pack has them |
-| 3 | Regression | not fixed yet | an automated pack in CI, not built yet; today by hand |
-| 4 | Functional checks of the changes | not fixed yet | the developers' manual test plan; no Lab checks yet |
+| 3 | Functional checks of the changes | not fixed yet | the developers' manual test plan; no Lab checks yet |
+| 4 | Regression | not fixed yet | an automated pack in CI, not built yet; today by hand |
 | 5 | With the stable gateway | as in [gateway.md](gateway.md) | [gateway.md](gateway.md), steps 1 to 7 |
 | 6 | Load against the baseline | not fixed yet | [stand-load](../devshard-v6-load/stand-load), [remote-steps.sh](../devshard-v6-load/remote-steps.sh), [remote-soak.sh](../devshard-v6-load/remote-soak.sh), [remote-wrapper-watch.sh](../devshard-v6-load/remote-wrapper-watch.sh) |
 | 7 | Report | not applicable | none yet; the report has no fixed form |
 
-All steps run on DevNet. Steps 3 and 4 run in parallel.
+All steps run on DevNet. The changes are checked first: they are the reason for the candidate. Once the regression pack is automated, steps 3 and 4 run in parallel.
 
 ### 1. Stand check
 
@@ -62,7 +62,14 @@ The state is read from three dashboards: Gonka DevNet Network, Gonka DevNet Comp
 - Expected: sessions started on the previous version finish on it; the network does not halt; a rollback stays possible. Then the smoke: escrows are created on the new version, one request per model passes with and without streaming, the request is accounted.
 - Done when: the new version runs on every host of the group and every smoke check is `PASS`.
 
-### 3. Regression
+### 3. Functional checks of the changes
+
+- Checks: each change of the version does on a live network what it claims.
+- Epochs: not fixed yet.
+- Expected: the expectation written in each test of the developers' manual test plan.
+- Done when: each change has `PASS`, `FAIL` or `SKIP` with the reason.
+
+### 4. Regression
 
 - Checks: what worked before still works, and no fixed DevShard defect is back.
 - Epochs: not fixed yet.
@@ -74,13 +81,6 @@ The state is read from three dashboards: Gonka DevNet Network, Gonka DevNet Comp
 | Host restart | under constant load, stop one host for a few minutes and bring it back | no client errors, no `not_executor` answers, the host is not excluded |
 
 Each new confirmed defect adds a row. The list of past DevShard defects is not complete yet.
-
-### 4. Functional checks of the changes
-
-- Checks: each change of the version does on a live network what it claims.
-- Epochs: not fixed yet.
-- Expected: the expectation written in each test of the developers' manual test plan.
-- Done when: each change has `PASS`, `FAIL` or `SKIP` with the reason.
 
 ### 5. With the stable gateway
 

@@ -9,7 +9,7 @@ The check of a new gateway build on DevNet. The form of a step, the baseline and
 | Preliminary | a test build from the developers: a fix or a small change | 1 to 5 | 2 |
 | Release | a stable build for operators, shipped with a new DevShard version | 1 to 7 | 2 for steps 1 to 5, then 9 to 15 for the long load and steps 6 and 7 |
 
-A build that fixes a defect found by the Lab always runs the check of that defect in step 3.
+A build that fixes a defect found by the Lab always runs the check of that defect in step 4.
 
 ## Rules
 
@@ -23,13 +23,13 @@ A build that fixes a defect found by the Lab always runs the check of that defec
 |---|---|---|---|
 | 1 | What changed | before the install | not needed |
 | 2 | Install and smoke | epoch 1 | the install instructions that come with the build; the smoke requests are sent by hand until the regression pack has them |
-| 3 | Regression | epoch 1; the PoC start check in epoch 2 | an automated pack in CI, not built yet; today [stand-load](../devshard-v6-load/stand-load) for the cache check and [remote-one-token.py](../devshard-v6-load/remote-one-token.py) for hard prompts |
-| 4 | Checks of the changes | epoch 1 | made for the change |
+| 3 | Checks of the changes | epoch 1 | made for the change |
+| 4 | Regression | epoch 1; the PoC start check in epoch 2 | an automated pack in CI, not built yet; today [stand-load](../devshard-v6-load/stand-load) for the cache check and [remote-one-token.py](../devshard-v6-load/remote-one-token.py) for hard prompts |
 | 5 | Load against the baseline | preliminary: epoch 2, whole; release: 6 to 12 | [stand-load](../devshard-v6-load/stand-load), [remote-parallel.sh](../devshard-v6-load/remote-parallel.sh), [remote-node-sampler.sh](../devshard-v6-load/remote-node-sampler.sh) |
 | 6 | Stress | 1 | [remote-steps.sh](../devshard-v6-load/remote-steps.sh) |
 | 7 | Operational checks | 2 | [remote-wrapper-watch.sh](../devshard-v6-load/remote-wrapper-watch.sh) for the container state; no fault scenarios yet |
 
-All steps run on DevNet. The build under test runs on one node, the baseline build on a neighbour node. Steps 3 and 4 run in parallel.
+All steps run on DevNet. The build under test runs on one node, the baseline build on a neighbour node. The changes are checked first: they are the reason for the build. Once the regression pack is automated, steps 3 and 4 run in parallel.
 
 ### 1. What changed
 
@@ -47,7 +47,14 @@ All steps run on DevNet. The build under test runs on one node, the baseline bui
 
 The install is done by the instructions that come with the build. A build without them is installed as the previous one, and the differences are recorded.
 
-### 3. Regression
+### 3. Checks of the changes
+
+- Checks: each change from step 1 does what it claims.
+- Epochs: epoch 1.
+- Expected: what the description of the change claims.
+- Done when: each change has a record of what was checked and what was seen.
+
+### 4. Regression
 
 - Checks: what worked before still works, and no fixed defect is back.
 - Epochs: epoch 1. The PoC start check needs a PoC start and runs in epoch 2.
@@ -65,13 +72,6 @@ The install is done by the instructions that come with the build. A build withou
 | Accounting, release build only | gateway accounting against the chain after escrow rotation and settlement: nonce count, payouts, refund | the numbers are equal |
 
 Each new confirmed defect adds a row. The accounting comparison has not been run so far.
-
-### 4. Checks of the changes
-
-- Checks: each change from step 1 does what it claims.
-- Epochs: epoch 1.
-- Expected: what the description of the change claims.
-- Done when: each change has a record of what was checked and what was seen.
 
 ### 5. Load against the baseline
 
