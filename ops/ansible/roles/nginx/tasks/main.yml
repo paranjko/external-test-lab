@@ -70,4 +70,3 @@
   ansible.builtin.assert:
     that: nginx_version.stderr is search('nginx/' ~ (nginx_image | regex_search('nginx:([0-9.]+)', '\\1') | first) ~ '$')
     quiet: true
-  when: not ansible_check_mode
