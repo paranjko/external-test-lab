@@ -1,0 +1,6 @@
+- name: ML proxy image from versions.yml
+  hosts: validators:ml
+  become: true
+  gather_facts: false
+  roles:
+    - nginx

@@ -5,6 +5,7 @@
 | Playbook | Does |
 |---|---|
 | `monitoring-targets.yml` | writes the Prometheus target files on the monitoring host from the host list |
+| `nginx.yml` | sets the ML proxy image from `versions.yml` on validator and ML hosts and recreates only that container |
 | `host-prep.yml` | prepares and hardens a host: Docker, NVIDIA driver and container toolkit on GPU roles, firewall, fail2ban, SSH by key only |
 
 ```bash

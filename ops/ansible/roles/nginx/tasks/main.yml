@@ -1,0 +1,65 @@
+- name: Find the running ML proxy
+  ansible.builtin.command: >-
+    docker ps --filter label=com.docker.compose.service={{ nginx_service }}
+    --format '{{ "{{" }}.Label "com.docker.compose.project"{{ "}}" }}|{{ "{{" }}.Label "com.docker.compose.project.working_dir"{{ "}}" }}|{{ "{{" }}.Label "com.docker.compose.project.config_files"{{ "}}" }}'
+  register: nginx_found
+  changed_when: false
+  check_mode: false
+
+- name: Skip hosts without an ML proxy
+  ansible.builtin.meta: end_host
+  when: nginx_found.stdout_lines | length == 0
+
+- name: Read the compose project
+  ansible.builtin.set_fact:
+    nginx_project: "{{ nginx_found.stdout_lines[0].split('|')[0] }}"
+    nginx_dir: "{{ nginx_found.stdout_lines[0].split('|')[1] }}"
+    nginx_files: "{{ nginx_found.stdout_lines[0].split('|')[2].split(',') }}"
+
+- name: Read the image setting
+  ansible.builtin.slurp:
+    src: "{{ nginx_dir }}/.env"
+  register: nginx_env
+  failed_when: false
+
+- name: Set the image in .env
+  ansible.builtin.lineinfile:
+    path: "{{ nginx_dir }}/.env"
+    regexp: '^MLNODE_PROXY_IMAGE='
+    line: "MLNODE_PROXY_IMAGE={{ nginx_image }}"
+  register: nginx_set_env
+  when: (nginx_env.content | default('') | b64decode) is search('(?m)^MLNODE_PROXY_IMAGE=')
+
+# Join hosts pin the image in the compose file itself.
+- name: Set the image in the compose files
+  ansible.builtin.replace:
+    path: "{{ item }}"
+    regexp: '^(\s+image:\s*)nginx:[0-9][^\s]*$'
+    replace: '\g<1>{{ nginx_image }}'
+  loop: "{{ nginx_files }}"
+  register: nginx_set_compose
+  when: nginx_set_env is skipped
+
+- name: Recreate only the ML proxy
+  ansible.builtin.shell: |
+    set -euo pipefail
+    cd {{ nginx_dir | quote }}
+    if [ -f config.env ]; then set -a; . ./config.env; set +a; fi
+    docker compose -p {{ nginx_project | quote }}{% for f in nginx_files %} -f {{ f | quote }}{% endfor %} up -d --no-deps {{ nginx_service }}
+  args:
+    executable: /bin/bash
+  when: nginx_set_env is changed or nginx_set_compose is changed
+
+- name: Read the running version
+  ansible.builtin.shell: >-
+    docker exec "$(docker ps -q --filter label=com.docker.compose.project={{ nginx_project | quote }}
+    --filter label=com.docker.compose.service={{ nginx_service }})" nginx -v
+  register: nginx_version
+  changed_when: false
+  check_mode: false
+
+- name: The ML proxy runs the pinned version
+  ansible.builtin.assert:
+    that: nginx_version.stderr is search('nginx/' ~ (nginx_image | regex_search('nginx:([0-9.]+)', '\\1') | first) ~ '$')
+    quiet: true
+  when: not ansible_check_mode
