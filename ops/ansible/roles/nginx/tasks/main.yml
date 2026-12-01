@@ -70,3 +70,18 @@
   ansible.builtin.assert:
     that: nginx_version.stderr is search('nginx/' ~ (nginx_image | regex_search('nginx:([0-9.]+)', '\\1') | first) ~ '$')
     quiet: true
+
+- name: Read the running image
+  ansible.builtin.shell: >-
+    docker image inspect --format '{{ "{{" }}json .RepoDigests{{ "}}" }}'
+    "$(docker inspect --format '{{ "{{" }}.Image{{ "}}" }}'
+    "$(docker ps -q --filter label=com.docker.compose.project={{ nginx_project | quote }}
+    --filter label=com.docker.compose.service={{ nginx_service }})")"
+  register: nginx_running_image
+  changed_when: false
+  check_mode: false
+
+- name: The ML proxy runs the pinned image
+  ansible.builtin.assert:
+    that: nginx_running_image.stdout | from_json | select('search', '@' ~ (nginx_image | split('@') | last) ~ '$') | length > 0
+    quiet: true
