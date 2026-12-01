@@ -22,3 +22,6 @@ mlnode_image: ghcr.io/gonka-ai/mlnode:4.0.0-sigma3@sha256:ce449de9545b55a8c55d49
 models:
   Qwen/Qwen2.5-7B-Instruct: model/qwen2.5-7b-instruct-devnet.lock
   Qwen/Qwen3-4B-Instruct-2507: model/qwen3-4b-instruct-2507-devnet.lock
+
+# The ML proxy in front of each ML node.
+nginx_image: nginx:1.30.8@sha256:755983e0e0e568e4c86297cc91485d7a6f9fb73e42d8a19cdba3eac9e8b8cfc9
