@@ -1,6 +1,6 @@
 - name: Build the target files from the host list
   ansible.builtin.set_fact:
-    monitoring_targets: "{{ lookup('ansible.builtin.template', 'targets.json.j2') | from_json }}"
+    monitoring_targets_files: "{{ lookup('ansible.builtin.template', 'targets.json.j2') | from_json }}"
 
 - name: Target directories exist
   ansible.builtin.file:
@@ -14,7 +14,7 @@
     dest: "{{ monitoring_targets_dir }}/{{ item.key }}.json"
     content: "{{ item.value | to_json(separators=(',', ':')) }}\n"
     mode: "0664"
-  loop: "{{ monitoring_targets | dict2items }}"
+  loop: "{{ monitoring_targets_files | dict2items }}"
   loop_control:
     label: "{{ item.key }}"
 
@@ -30,4 +30,4 @@
     state: absent
   loop: "{{ monitoring_targets_found.files | map(attribute='path') | difference(monitoring_targets_paths) }}"
   vars:
-    monitoring_targets_paths: "{{ monitoring_targets.keys() | map('regex_replace', '^(.*)$', monitoring_targets_dir ~ '/\\1.json') | list }}"
+    monitoring_targets_paths: "{{ monitoring_targets_files.keys() | map('regex_replace', '^(.*)$', monitoring_targets_dir ~ '/\\1.json') | list }}"

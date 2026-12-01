@@ -1,7 +1,14 @@
 - name: Find the running ML proxy
-  ansible.builtin.command: >-
-    docker ps --filter label=com.docker.compose.service={{ nginx_service }}
-    --format '{{ "{{" }}.Label "com.docker.compose.project"{{ "}}" }}|{{ "{{" }}.Label "com.docker.compose.project.working_dir"{{ "}}" }}|{{ "{{" }}.Label "com.docker.compose.project.config_files"{{ "}}" }}'
+  ansible.builtin.command:
+    argv:
+      - docker
+      - ps
+      - --filter
+      - label=com.docker.compose.service={{ nginx_service }}
+      - --format
+      - "{{ '{{' }}.Label \"com.docker.compose.project\"{{ '}}' }}|\
+         {{ '{{' }}.Label \"com.docker.compose.project.working_dir\"{{ '}}' }}|\
+         {{ '{{' }}.Label \"com.docker.compose.project.config_files\"{{ '}}' }}"
   register: nginx_found
   changed_when: false
   check_mode: false
@@ -48,6 +55,7 @@
     docker compose -p {{ nginx_project | quote }}{% for f in nginx_files %} -f {{ f | quote }}{% endfor %} up -d --no-deps {{ nginx_service }}
   args:
     executable: /bin/bash
+  changed_when: true
   when: nginx_set_env is changed or nginx_set_compose is changed
 
 - name: Read the running version
