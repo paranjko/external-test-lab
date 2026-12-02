@@ -19,7 +19,9 @@
   ansible.builtin.debug:
     msg: >-
       start {{ edge_caddy_name }} ({{ caddy_image }}) on 80 and 443 for {{ public_host }};
-      recreate {{ edge_proxy }} on {{ edge_upstream }} with PROXY_ROUTER_PROXY_PROTOCOL_FROM {{ edge_trusted }}
+      recreate {{ edge_proxy }} with config.env API_PORT
+      {{ edge_config_env | regex_findall('^(?:export\s+)?API_PORT=(.*)$', multiline=True) | first }} -> {{ edge_upstream }},
+      PROXY_ROUTER_PROXY_PROTOCOL_FROM {{ edge_trusted }}
   changed_when: ansible_check_mode
 
 - name: Restart only in the Inference phase
@@ -36,6 +38,7 @@
   loop_control:
     label: "{{ item.key }}"
   check_mode: true
+  diff: false
 
 - name: Caddyfile
   ansible.builtin.copy:
@@ -148,6 +151,7 @@
         regexp: '^(export\s+)?{{ item.key }}='
         line: "{{ item.value }}"
         state: "{{ 'present' if item.value else 'absent' }}"
+      diff: false
       loop: "{{ edge_old_env | dict2items }}"
       loop_control:
         label: "{{ item.key }}"

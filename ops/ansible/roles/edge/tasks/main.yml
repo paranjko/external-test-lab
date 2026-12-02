@@ -266,6 +266,8 @@
     edge_env: "{{ item.content | b64decode }}"
   when: item.item == 'config.env' or edge_env is search('(?m)^(export\s+)?PROXY_ROUTER_PROXY_PROTOCOL_FROM=')
   check_mode: true
+  # env files hold secrets: the change is shown in "Show what restarts", not as a diff
+  diff: false
   register: edge_env_diff
 
 - name: Caddyfile
