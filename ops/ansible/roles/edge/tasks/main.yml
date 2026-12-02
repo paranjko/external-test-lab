@@ -157,24 +157,63 @@
   vars:
     edge_routes: "{{ edge_caddy_new_json | caddy_proxy_routes(edge_upstream) }}"
 
-- name: Warn that a Caddy restart would load an older Caddyfile
-  ansible.builtin.debug:
-    msg: >-
-      {{ edge_caddy }} mounts an older copy of {{ edge_caddyfile }}: the file was replaced, not rewritten.
-      A restart of Caddy loads that copy. Recreate the Caddy container to mount the current file.
-  when: (edge_caddy_mounted.stdout.split() | first) != (edge_caddyfile_old | hash('sha1'))
-
 - name: Decide what restarts
   ansible.builtin.set_fact:
     edge_recreate_proxy: "{{ edge_proxy_from != edge_trusted }}"
+    # A Caddyfile replaced instead of rewritten leaves the container on the old copy, which a restart would load.
+    edge_recreate_caddy: "{{ (edge_caddy_mounted.stdout.split() | first) != (edge_caddyfile_old | hash('sha1')) }}"
     edge_reload_caddy: "{{ edge_caddy_new_json != edge_caddy_old_json }}"
+
+- name: Read the Caddy compose project
+  ansible.builtin.command: >-
+    docker inspect {{ edge_caddy }}
+    --format '{{ "{{" }}index .Config.Labels "com.docker.compose.project"{{ "}}" }}|{{ "{{" }}index .Config.Labels "com.docker.compose.project.working_dir"{{ "}}" }}|{{ "{{" }}index .Config.Labels "com.docker.compose.project.config_files"{{ "}}" }}|{{ "{{" }}index .Config.Labels "com.docker.compose.service"{{ "}}" }}|{{ "{{" }}index .Config.Labels "com.docker.compose.config-hash"{{ "}}" }}'
+  register: edge_caddy_labels
+  changed_when: false
+  check_mode: false
+  when: edge_recreate_caddy
+
+- name: Set the Caddy compose command
+  ansible.builtin.set_fact:
+    edge_caddy_service: "{{ edge_fields[3] }}"
+    edge_caddy_hash: "{{ edge_fields[4] }}"
+    edge_caddy_compose: >-
+      cd {{ edge_fields[1] | quote }} &&
+      docker compose -p {{ edge_fields[0] | quote }}{% for f in edge_fields[2].split(',') %} -f {{ f | quote }}{% endfor %}
+  vars:
+    edge_fields: "{{ edge_caddy_labels.stdout.split('|') }}"
+  when: edge_recreate_caddy and edge_caddy_labels.stdout.split('|')[0] | length > 0
+
+- name: Read the compose hash of Caddy
+  ansible.builtin.shell: |
+    set -euo pipefail
+    {{ edge_caddy_compose }} config --hash {{ edge_caddy_service | quote }}
+  args:
+    executable: /bin/bash
+  register: edge_caddy_compose_hash
+  changed_when: false
+  check_mode: false
+  when: edge_recreate_caddy and edge_caddy_compose is defined
+
+- name: Caddy can be recreated from its compose files without other changes
+  ansible.builtin.assert:
+    that:
+      - edge_caddy_compose is defined
+      - (edge_caddy_compose_hash.stdout.split() | last) == edge_caddy_hash
+    fail_msg: >-
+      {{ edge_caddy }} mounts an older copy of {{ edge_caddyfile }}, and recreating it from compose
+      {{ 'would change more than the mount' if edge_caddy_compose is defined else 'is not possible: it has no compose project' }}
+    quiet: true
+  when: edge_recreate_caddy
 
 - name: Show what restarts
   ansible.builtin.debug:
     msg: >-
       recreate {{ edge_proxy }}: {{ edge_recreate_proxy }}
       (PROXY_ROUTER_PROXY_PROTOCOL_FROM '{{ edge_proxy_from }}' -> '{{ edge_trusted }}');
-      reload {{ edge_caddy }}: {{ edge_reload_caddy }}
+      recreate {{ edge_caddy }} on the current Caddyfile: {{ edge_recreate_caddy }};
+      reload {{ edge_caddy }}: {{ edge_reload_caddy and not edge_recreate_caddy }}
+  changed_when: ansible_check_mode and (edge_recreate_proxy or edge_recreate_caddy or edge_reload_caddy)
 
 - name: Read the epoch phase
   ansible.builtin.uri:
@@ -187,7 +226,7 @@
   retries: 6
   delay: 10
   check_mode: false
-  when: edge_recreate_proxy or edge_reload_caddy
+  when: edge_recreate_proxy or edge_recreate_caddy or edge_reload_caddy
 
 - name: Restart only in the Inference phase, well before the next PoC
   ansible.builtin.assert:
@@ -199,7 +238,7 @@
   vars:
     edge_blocks_left: "{{ edge_epoch.json.epoch_stages.next_poc_start | int - edge_epoch.json.block_height | int }}"
   ignore_errors: "{{ ansible_check_mode }}"
-  when: edge_recreate_proxy or edge_reload_caddy
+  when: edge_recreate_proxy or edge_recreate_caddy or edge_reload_caddy
 
 # Changes. The proxy-router recreate and the Caddy reload run back to back;
 # public requests fail for the seconds between them.
@@ -242,12 +281,20 @@
     executable: /bin/bash
   when: edge_recreate_proxy and not ansible_check_mode
 
+- name: Recreate Caddy on the current Caddyfile
+  ansible.builtin.shell: |
+    set -euo pipefail
+    {{ edge_caddy_compose }} up -d --no-deps --force-recreate {{ edge_caddy_service | quote }}
+  args:
+    executable: /bin/bash
+  when: edge_recreate_caddy and not ansible_check_mode
+
 - name: Reload Caddy
   ansible.builtin.command: docker exec -i {{ edge_caddy }} caddy reload --config /dev/stdin --adapter caddyfile
   args:
     stdin: "{{ edge_caddyfile_new }}"
     stdin_add_newline: false
-  when: edge_reload_caddy and not ansible_check_mode
+  when: edge_reload_caddy and not edge_recreate_caddy and not ansible_check_mode
 
 # Checks after the change.
 - name: Read the proxy-router settings after the change
@@ -259,15 +306,25 @@
 - name: Read the running Caddy config after the change
   ansible.builtin.command: curl -fsS http://{{ edge_caddy_admin }}/config/
   register: edge_caddy_running_after
+  until: edge_caddy_running_after.rc == 0
+  retries: 10
+  delay: 2
   changed_when: false
   no_log: true
   when: not ansible_check_mode
 
-- name: The proxy-router trusts the gateway and Caddy runs the new Caddyfile
+- name: Read the Caddyfile that Caddy loads on restart after the change
+  ansible.builtin.command: docker exec {{ edge_caddy }} sha1sum /etc/caddy/Caddyfile
+  register: edge_caddy_mounted_after
+  changed_when: false
+  when: not ansible_check_mode
+
+- name: The proxy-router trusts the gateway, and Caddy runs and mounts the new Caddyfile
   ansible.builtin.assert:
     that:
       - ('PROXY_ROUTER_PROXY_PROTOCOL_FROM=' ~ edge_trusted) in (edge_proxy_env_after.stdout | from_json)
       - (edge_caddy_running_after.stdout | from_json | caddy_drop_hide) == edge_caddy_new_json
+      - (edge_caddy_mounted_after.stdout.split() | first) == (edge_caddyfile_new | hash('sha1'))
     fail_msg: the proxy-router or Caddy did not take the change
     quiet: true
   when: not ansible_check_mode
