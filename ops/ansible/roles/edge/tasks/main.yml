@@ -221,6 +221,9 @@
     return_content: true
   delegate_to: localhost
   become: false
+  vars:
+    # run.sh mounts only ~/.ssh: the home directory in its container is not writable.
+    ansible_remote_tmp: /tmp/ansible/tmp
   register: edge_epoch
   until: edge_epoch.status == 200
   retries: 6
