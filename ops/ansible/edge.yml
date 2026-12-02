@@ -1,0 +1,12 @@
+- name: Caddy passes client addresses to the proxy-router
+  hosts: validators
+  become: true
+  gather_facts: false
+  serial: 1
+  max_fail_percentage: 0
+  pre_tasks:
+    - name: Skip validators published over http
+      ansible.builtin.meta: end_host
+      when: (scheme | default('https')) != 'https'
+  roles:
+    - edge

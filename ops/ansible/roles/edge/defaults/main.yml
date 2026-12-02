@@ -1,0 +1,4 @@
+edge_upstream: 127.0.0.1:8000
+edge_epoch_url: "https://{{ public_host }}/v1/epochs/latest"
+# A restart of the proxy-router or a Caddy reload starts only this many blocks or more before the next PoC.
+edge_min_blocks_before_poc: 60
