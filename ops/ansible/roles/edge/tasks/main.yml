@@ -14,11 +14,11 @@
   changed_when: false
   check_mode: false
 
-- name: One proxy-router and one Caddy run
+- name: One proxy-router and at most one Caddy run
   ansible.builtin.assert:
     that:
       - edge_proxy_found.stdout_lines | length == 1
-      - edge_caddy_found.stdout_lines | length == 1
+      - edge_caddy_found.stdout_lines | length <= 1
     fail_msg: "proxy-router: {{ edge_proxy_found.stdout_lines }}, Caddy: {{ edge_caddy_found.stdout_lines }}"
     quiet: true
 
@@ -30,7 +30,7 @@
     edge_files: "{{ edge_fields[3].split(',') }}"
     edge_service: "{{ edge_fields[4] }}"
     edge_proxy_hash: "{{ edge_fields[5] }}"
-    edge_caddy: "{{ edge_caddy_found.stdout }}"
+    edge_caddy: "{{ edge_caddy_found.stdout or edge_caddy_name }}"
   vars:
     edge_fields: "{{ edge_proxy_found.stdout.split('|') }}"
 
@@ -120,6 +120,10 @@
   ansible.builtin.set_fact:
     edge_env_regexp: '^(export\s+)?PROXY_ROUTER_PROXY_PROTOCOL_FROM='
     edge_env_targets: "{{ edge_env_files.results | selectattr('content', 'defined') | list }}"
+
+- name: Install Caddy on a validator without one
+  ansible.builtin.include_tasks: install.yml
+  when: edge_caddy_found.stdout_lines | length == 0
 
 - name: Read the Caddyfile path
   ansible.builtin.command: >-
@@ -246,32 +250,8 @@
       reload {{ edge_caddy }}: {{ edge_reload_caddy and not edge_recreate_caddy }}
   changed_when: ansible_check_mode and (edge_recreate_proxy or edge_recreate_caddy or edge_reload_caddy)
 
-- name: Read the epoch phase
-  ansible.builtin.uri:
-    url: "{{ edge_epoch_url }}"
-    return_content: true
-  delegate_to: localhost
-  become: false
-  vars:
-    # run.sh mounts only ~/.ssh: the home directory in its container is not writable.
-    ansible_remote_tmp: /tmp/ansible/tmp
-  register: edge_epoch
-  until: edge_epoch.status == 200
-  retries: 6
-  delay: 10
-  check_mode: false
-  when: edge_recreate_proxy or edge_recreate_caddy or edge_reload_caddy
-
-- name: Restart only in the Inference phase, well before the next PoC
-  ansible.builtin.assert:
-    that:
-      - edge_epoch.json.phase == 'Inference'
-      - edge_blocks_left | int >= edge_min_blocks_before_poc
-    fail_msg: "phase {{ edge_epoch.json.phase }}, {{ edge_blocks_left }} blocks to the next PoC"
-    success_msg: "phase {{ edge_epoch.json.phase }}, {{ edge_blocks_left }} blocks to the next PoC"
-  vars:
-    edge_blocks_left: "{{ edge_epoch.json.epoch_stages.next_poc_start | int - edge_epoch.json.block_height | int }}"
-  ignore_errors: "{{ ansible_check_mode }}"
+- name: Restart only in the Inference phase
+  ansible.builtin.include_tasks: phase.yml
   when: edge_recreate_proxy or edge_recreate_caddy or edge_reload_caddy
 
 - name: Trust PROXY protocol from the project network gateway
@@ -377,10 +357,10 @@
         fail_msg: the proxy-router or Caddy did not take the change
         quiet: true
 
-    - name: The chain RPC answers through Caddy
+    - name: The participant answers through Caddy
       ansible.builtin.command: >-
         curl -sS -o /dev/null -w '%{http_code}' --resolve {{ public_host }}:443:127.0.0.1
-        https://{{ public_host }}/chain-rpc/status
+        https://{{ public_host }}{{ edge_smoke_path }}
       register: edge_smoke
       until: edge_smoke.stdout == '200'
       retries: 10

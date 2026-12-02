@@ -1,4 +1,9 @@
 edge_upstream: 127.0.0.1:8000
+# Where a validator without Caddy gets one.
+edge_caddy_dir: /srv/edge
+edge_caddy_name: edge-caddy
+# Closed chain endpoints answer 404, so those hosts are checked on the API.
+edge_smoke_path: "{{ '/chain-rpc/status' if (chain_public | default(true)) else '/v1/epochs/latest' }}"
 edge_epoch_url: "https://{{ public_host }}/v1/epochs/latest"
 # Chain limits of the proxy-policy workers, as gdc set them on the first DevNet hosts.
 edge_policy_env:

@@ -1,0 +1,14 @@
+{
+	admin localhost:2019
+}
+{{ public_host }} {
+	handle {
+		reverse_proxy {{ edge_upstream }} {
+			transport http {
+				proxy_protocol v2
+				keepalive off
+			}
+			flush_interval -1
+		}
+	}
+}
