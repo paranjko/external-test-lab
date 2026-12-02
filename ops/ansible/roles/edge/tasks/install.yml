@@ -15,6 +15,18 @@
     fail_msg: "{{ edge_dir }}/config.env has no API_PORT: the proxy-router port cannot be moved"
     quiet: true
 
+- name: Look for a container named {{ edge_caddy_name }}, running or not
+  ansible.builtin.command: docker ps -a -q --filter name=^{{ edge_caddy_name }}$
+  register: edge_install_name
+  changed_when: false
+  check_mode: false
+
+- name: No container holds the name {{ edge_caddy_name }}
+  ansible.builtin.assert:
+    that: edge_install_name.stdout | length == 0
+    fail_msg: "a stopped container {{ edge_caddy_name }} exists ({{ edge_install_name.stdout }}): start or remove it by hand first"
+    quiet: true
+
 - name: Show what changes
   ansible.builtin.debug:
     msg: >-
@@ -99,6 +111,7 @@
         -v {{ edge_caddyfile }}:/etc/caddy/Caddyfile:ro
         -v {{ edge_caddy_dir }}/data:/data -v {{ edge_caddy_dir }}/config:/config
         {{ caddy_image }} caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+      register: edge_install_started
 
     - name: Read the proxy-router settings after the install
       ansible.builtin.command: docker inspect {{ edge_proxy }} --format '{{ "{{" }}json .Config.Env{{ "}}" }}'
@@ -141,9 +154,9 @@
         quiet: true
 
   rescue:
-    - name: Remove Caddy
-      ansible.builtin.command: docker rm -f {{ edge_caddy_name }}
-      failed_when: false
+    - name: Remove the Caddy this run started
+      ansible.builtin.command: docker rm -f {{ edge_install_started.stdout }}
+      when: edge_install_started.stdout | default('') | length > 0
 
     - name: Roll back config.env
       ansible.builtin.lineinfile:
