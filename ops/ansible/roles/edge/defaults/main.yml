@@ -1,4 +1,8 @@
 edge_upstream: 127.0.0.1:8000
 edge_epoch_url: "https://{{ public_host }}/v1/epochs/latest"
+# Chain limits of the proxy-policy workers, as gdc set them on the first DevNet hosts.
+edge_policy_env:
+  CHAIN_RPC_RATE_UNIT: s
+  CHAIN_API_RATE_UNIT: s
 # A restart of the proxy-router or a Caddy reload starts only this many blocks or more before the next PoC.
 edge_min_blocks_before_poc: 60

@@ -83,6 +83,32 @@
       against running {{ edge_proxy_hash }}: a recreate would change more than this role sets
     quiet: true
 
+- name: Read the proxy-policy settings
+  ansible.builtin.shell: |
+    set -euo pipefail
+    for c in $(docker ps -q --filter label=com.docker.compose.project={{ edge_project | quote }}); do
+      s=$(docker inspect -f '{{ "{{" }}index .Config.Labels "com.docker.compose.service"{{ "}}" }}' "$c")
+      case "$s" in proxy-policy*) ;; *) continue ;; esac
+      env=$(docker inspect -f '{{ "{{" }}range .Config.Env{{ "}}" }}{{ "{{" }}println .{{ "}}" }}{{ "{{" }}end{{ "}}" }}' "$c")
+      for kv in {% for k, v in edge_policy_env.items() %}{{ (k ~ '=' ~ v) | quote }} {% endfor %}; do
+        grep -qxF "$kv" <<<"$env" || echo "$s lacks $kv"
+      done
+      echo "$s checked"
+    done
+  args:
+    executable: /bin/bash
+  register: edge_policy
+  changed_when: false
+  check_mode: false
+
+- name: The proxy-policy workers count chain limits per second
+  ansible.builtin.assert:
+    that:
+      - edge_policy.stdout_lines | select('search', ' checked$') | list | length > 0
+      - edge_policy.stdout_lines | select('search', ' lacks ') | list | length == 0
+    fail_msg: "{{ edge_policy.stdout_lines }}: set these in the compose files of the proxy-policy workers"
+    quiet: true
+
 - name: Read the env files
   ansible.builtin.slurp:
     src: "{{ edge_dir }}/{{ item }}"
