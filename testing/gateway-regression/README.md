@@ -22,7 +22,7 @@ export GATEWAY_ADMIN_KEY=<admin key>          # optional
 python3 testing/gateway-regression/gateway_regression.py --report report.json
 ```
 
-`GATEWAY_ADMIN_URL` sets where admin routes answer if not at `GATEWAY_URL`; `GATEWAY_MODELS` limits the models (comma-separated, default `/v1/models`). `--group` runs one group; `--help` lists the counts. Exit `0` with no `FAIL`, `1` otherwise. Without `GATEWAY_URL` or `GATEWAY_CLIENT_KEY` every check is `SKIP`. Keys are read only from the environment and are replaced by `***` in the output and the report.
+`GATEWAY_ADMIN_URL` sets where admin routes answer if not at `GATEWAY_URL`; `GATEWAY_MODELS` limits the models (comma-separated, default `/v1/models`). `--group` runs one group; `--help` lists the counts. Exit `0` with no `FAIL`, `1` otherwise. Without `GATEWAY_URL` or `GATEWAY_CLIENT_KEY` every check is `SKIP`. Keys are read only from the environment, are sent only over `https://` (`http://` only to `127.0.0.1`) and are replaced by `***` in every field of the output and the report.
 
 The `gateway-regression` workflow runs the pack on demand and daily with the repository secrets `GATEWAY_REGRESSION_URL`, `GATEWAY_REGRESSION_CLIENT_KEY`, optional `GATEWAY_REGRESSION_ADMIN_KEY` and `GATEWAY_REGRESSION_ADMIN_URL`, and the variable `GATEWAY_REGRESSION_MODELS`.
 

@@ -78,6 +78,31 @@ class NoTarget(unittest.TestCase):
         self.assertIn("FAIL 0", summary)
 
 
+class Addresses(unittest.TestCase):
+    def check(self, env):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return gr.run(env, ["smoke"], argparse.Namespace()).rows
+
+    def test_keys_never_go_over_plain_http(self):
+        for env in ({"GATEWAY_URL": "http://gateway.invalid"},
+                    {"GATEWAY_URL": "https://gateway.invalid", "GATEWAY_ADMIN_URL": "http://gateway.invalid"},
+                    {"GATEWAY_URL": "ftp://gateway.invalid"}):
+            rows = self.check({**env, "GATEWAY_CLIENT_KEY": CLIENT, "GATEWAY_ADMIN_KEY": ADMIN})
+            self.assertEqual([(r["group"], r["verdict"]) for r in rows], [("setup", "FAIL")], env)
+            self.assertIn("nothing was sent", rows[0]["detail"])
+
+    def test_model_names_are_masked(self):
+        with Stub(CLIENT, ADMIN, models=[f"leak-{CLIENT}"]) as stub, tempfile.TemporaryDirectory() as tmp:
+            report = os.path.join(tmp, "r.json")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                gr.main(FAST + ["--group", "smoke", "--report", report],
+                        {"GATEWAY_URL": stub.url, "GATEWAY_CLIENT_KEY": CLIENT})
+            with open(report) as f:
+                text = out.getvalue() + f.read()
+        self.assertIn("leak-***", text)
+        self.assertNotIn(CLIENT, text)
+
+
 class Faults(unittest.TestCase):
     """Each broken behaviour of the stub must turn its check to FAIL and the exit code to 1."""
 

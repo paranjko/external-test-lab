@@ -32,6 +32,7 @@ class Report:
         return text
 
     def add(self, group, check, verdict, detail=""):
+        group, check = self.clean(str(group)), self.clean(str(check))
         detail = self.clean(" ".join(str(detail).split()))[:300]
         self.rows.append({"group": group, "check": check, "verdict": verdict, "detail": detail})
         print(f"{verdict:4} {group} / {check}: {detail}", flush=True)
@@ -425,6 +426,15 @@ class Prefixed:
         self.fp.close()
 
 
+def unsafe_url(name, url):
+    """Why keys may not be sent to this address, or an empty string."""
+    if url.scheme == "https" and url.hostname:
+        return ""
+    if url.scheme == "http" and url.hostname in ("127.0.0.1", "localhost", "::1"):
+        return ""
+    return f"{name} must start with https:// (http:// only for a local stub on 127.0.0.1)"
+
+
 def run(env, groups, opts):
     rep = Report([env.get("GATEWAY_CLIENT_KEY", "").strip(), env.get("GATEWAY_ADMIN_KEY", "").strip()])
     if not env.get("GATEWAY_URL", "").strip() or not env.get("GATEWAY_CLIENT_KEY", "").strip():
@@ -432,6 +442,10 @@ def run(env, groups, opts):
             rep.add(g, "all checks", "SKIP", "GATEWAY_URL or GATEWAY_CLIENT_KEY is not set: no gateway to check")
         return rep
     pack = Pack(env, opts, rep)
+    bad = unsafe_url("GATEWAY_URL", pack.url) or unsafe_url("GATEWAY_ADMIN_URL", pack.admin_url)
+    if bad:
+        rep.add("setup", "gateway address", "FAIL", bad + "; nothing was sent")
+        return rep
     if not pack.resolve_models():
         return rep
     for g in groups:
