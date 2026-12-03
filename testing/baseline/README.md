@@ -1,0 +1,21 @@
+# Throughput baseline
+
+Maximum throughput of each DevNet model through the gateway, measured in fixed rate steps, so a later release can be measured the same way and compared.
+
+| File | What |
+|---|---|
+| `load.py` | Open-loop load in rate steps through an OpenAI-compatible gateway. Every request is a dataset row with a unique tag, so no answer comes from a cache. Per request: time to first token, full time, status, error class, tokens, finish reason |
+| `summary.py` | Table per step: completed requests and output tokens per second, time to first token and full time (p50, p95, p99), errors by type |
+| `vllm-sample.sh` | Read only: running and waiting requests, KV cache use and token counters of vLLM on each ML host, every 5 s |
+
+Host CPU, memory and GPU during a run: `../devshard-v6-load/remote-node-sampler.sh`.
+
+## Run
+
+```bash
+python3 load.py --base https://<gateway>/gateway/v6 --key-file <client key file> --model Qwen/Qwen3-8B \
+  --dataset <rows.jsonl> --stages 4:4m,8:4m,12:4m,16:4m,20:4m,24:4m --max-tokens 256 --out <run dir>
+python3 summary.py <run dir>
+```
+
+`run.json` keeps the stages, `max_tokens`, seed and dataset sha256: the same arguments repeat the same requests.
