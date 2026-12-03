@@ -40,17 +40,23 @@ class Report:
         return collections.Counter(r["verdict"] for r in self.rows)
 
 
+def tls():
+    ctx = ssl.create_default_context()
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    return ctx
+
+
 def connect(url, timeout):
     sock = socket.create_connection((url.hostname, url.port or (443 if url.scheme == "https" else 80)), timeout)
     if url.scheme == "https":
-        sock = ssl.create_default_context().wrap_socket(sock, server_hostname=url.hostname)
+        sock = tls().wrap_socket(sock, server_hostname=url.hostname)
     return sock
 
 
 def open_conn(url, timeout):
     if url.scheme == "https":
         return http.client.HTTPSConnection(url.hostname, url.port, timeout=timeout,
-                                           context=ssl.create_default_context())
+                                           context=tls())
     return http.client.HTTPConnection(url.hostname, url.port, timeout=timeout)
 
 

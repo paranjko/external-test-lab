@@ -6,6 +6,8 @@ past the read timeout, the first answer again for a repeated request. Each fault
 """
 import collections, http.server, json, posixpath, re, socket, threading, time, uuid
 
+import cases
+
 FAULTS = ("wrong_key_ok", "bad_json_500", "no_cache", "stall_poisons", "stall_waits", "admin_open",
           "path_bypass", "drop_breaks")
 MAX_BODY = 10 << 20
@@ -134,7 +136,8 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
         if clean != path:
             if "path_bypass" in s.faults and is_admin(clean):
                 return self.admin(clean)
-            return self.send(301, b"", headers=[("Location", clean)])
+            target = next((route for _, route in cases.ADMIN_ROUTES if route == clean), "/")
+            return self.send(301, b"", headers=[("Location", target)])
         if is_admin(path):
             if self.bearer() != s.admin_key and "admin_open" not in s.faults:
                 return self.error(401, "Invalid admin API key.")
