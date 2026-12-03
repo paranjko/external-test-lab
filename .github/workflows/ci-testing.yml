@@ -57,6 +57,17 @@ jobs:
           unformatted=$(git ls-files -z 'testing/*.go' | xargs -0 -r gofmt -l)
           [ -z "$unformatted" ] || { git ls-files -z 'testing/*.go' | xargs -0 gofmt -d; exit 1; }
 
+  gateway-regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@0a5c61591373683505ea898e09a3ea4f39ef2b9c # v5.0.0
+        with:
+          python-version: '3.10'
+      - run: python -m unittest discover -v -s testing/gateway-regression -p 'test_*.py'
+
   gcheck:
     runs-on: ubuntu-latest
     steps:

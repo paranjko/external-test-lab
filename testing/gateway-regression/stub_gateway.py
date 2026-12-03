@@ -1,0 +1,215 @@
+"""A local stand-in for the gateway, used only by the self-test of the pack.
+
+It answers the way the gateway source and recorded runs show: 401 for a wrong key, 413 over 10 MiB, 400 for a
+malformed body, admin routes only for the admin key, a redirect for an unclean path, a 400 when a body stalls
+past the read timeout, the first answer again for a repeated request. Each fault breaks one of these.
+"""
+import collections, http.server, json, posixpath, re, socket, threading, time, uuid
+
+FAULTS = ("wrong_key_ok", "bad_json_500", "no_cache", "stall_poisons", "stall_waits", "admin_open",
+          "path_bypass", "drop_breaks")
+MAX_BODY = 10 << 20
+FIELDS = {"model", "messages", "max_tokens", "stream", "temperature", "top_p", "stop"}
+ROLES = {"system", "user", "assistant", "tool"}
+
+
+def is_admin(path):
+    if path.startswith(("/v1/admin/", "/v1/debug/", "/debug/pprof/")) or path in ("/v1/finalize", "/v1/state"):
+        return True
+    m = re.fullmatch(r"/devshard/[^/]+(/.*)", path)
+    return bool(m) and (m[1] in ("/v1/finalize", "/v1/state") or m[1].startswith("/v1/debug/"))
+
+
+def depth(v):
+    if isinstance(v, dict):
+        return 1 + max(map(depth, v.values()), default=0)
+    if isinstance(v, list):
+        return 1 + max(map(depth, v), default=0)
+    return 0
+
+
+def invalid(doc, models):
+    if not isinstance(doc, dict) or depth(doc) > 8:
+        return "request body must be a JSON object"
+    if set(doc) - FIELDS:
+        return "unsupported parameter"
+    if doc.get("model") not in models:
+        return "model is not served"
+    msgs = doc.get("messages")
+    if not isinstance(msgs, list) or not msgs or any(
+            not isinstance(m, dict) or m.get("role") not in ROLES or not isinstance(m.get("content"), str) for m in msgs):
+        return "invalid messages"
+    mt = doc.get("max_tokens", 16)
+    if not isinstance(mt, int) or not 0 < mt < 1 << 63:
+        return "invalid max_tokens"
+    return ""
+
+
+class Stub:
+    def __init__(self, client_key, admin_key, models=("m/one", "m/two"), body_timeout=0.5, faults=()):
+        assert set(faults) <= set(FAULTS), faults
+        self.client_key, self.admin_key, self.models = client_key, admin_key, list(models)
+        self.body_timeout, self.faults = body_timeout, set(faults)
+        self.counts = collections.Counter()
+        self.cache, self.poisoned, self.lock = {}, 0, threading.RLock()
+        stub = self
+
+        class Handler(StubHandler):
+            pass
+        Handler.stub = stub
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+
+    def __enter__(self):
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        return self
+
+    def __exit__(self, *_):
+        self.server.shutdown()
+        self.server.server_close()
+
+    def metrics(self):
+        lines = [f'devshard_http_requests_total{{status="{k[1]}"}} {n}'
+                 for k, n in self.counts.items() if isinstance(k, tuple)]
+        lines.append(f'devshard_gateway_cache_hits_total{{model="{self.models[0]}"}} {self.counts["cache_hit"]}')
+        return "\n".join(lines) + "\n"
+
+
+class StubHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    stub = None
+
+    def log_message(self, *_):
+        pass
+
+    def send(self, status, body, ctype="application/json", close=False, headers=()):
+        data = body if isinstance(body, bytes) else body.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        for k, v in headers:
+            self.send_header(k, v)
+        if close:
+            self.send_header("Connection", "close")
+            self.close_connection = True
+        self.end_headers()
+        self.wfile.write(data)
+        with self.stub.lock:
+            self.stub.counts[("http", str(status))] += 1
+
+    def error(self, status, message, close=False):
+        self.send(status, json.dumps({"error": {"message": message}}), close=close)
+
+    def bearer(self):
+        h = self.headers.get("Authorization", "")
+        return h[7:] if h.startswith("Bearer ") else None
+
+    def read_body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if "stall_waits" not in self.stub.faults:
+            self.connection.settimeout(self.stub.body_timeout)
+        try:
+            return self.rfile.read(n)
+        except (socket.timeout, TimeoutError):
+            return None
+        finally:
+            self.connection.settimeout(None)
+
+    def do_GET(self):
+        self.route("GET")
+
+    def do_POST(self):
+        self.route("POST")
+
+    def route(self, method):
+        s, path = self.stub, self.path.split("?", 1)[0]
+        clean = "/" + posixpath.normpath(path).lstrip("/") + ("/" if path.endswith("/") and path != "/" else "")
+        body = self.read_body() if method == "POST" else b""
+        if body is None:
+            with s.lock:
+                if "stall_poisons" in s.faults:
+                    s.poisoned = 1000
+            return self.error(400, "request body not received", close=True)
+        if clean != path:
+            if "path_bypass" in s.faults and is_admin(clean):
+                return self.admin(clean)
+            return self.send(301, b"", headers=[("Location", clean)])
+        if is_admin(path):
+            if self.bearer() != s.admin_key and "admin_open" not in s.faults:
+                return self.error(401, "Invalid admin API key.")
+            return self.admin(path)
+        if path == "/metrics":
+            return self.send(200, s.metrics(), "text/plain; version=0.0.4")
+        key = self.bearer()
+        if key is None or (key != s.client_key and "wrong_key_ok" not in s.faults):
+            return self.error(401, "Invalid API key.")
+        if path == "/v1/models" and method == "GET":
+            return self.send(200, json.dumps({"object": "list", "data": [{"id": m} for m in s.models]}))
+        if path == "/v1/chat/completions" and method == "POST":
+            return self.chat(body)
+        return self.error(404, "not found")
+
+    def admin(self, path):
+        if path == "/v1/admin/state":
+            return self.send(200, json.dumps({"capacity": [{"model": m} for m in self.stub.models]}))
+        if path.startswith("/devshard/"):
+            return self.error(404, f"unknown devshard {path.split('/')[2]}")
+        return self.send(200, json.dumps({"devshards": []}))
+
+    def chat(self, body):
+        s = self.stub
+        with s.lock:
+            if s.poisoned:
+                s.poisoned -= 1
+                return self.error(502, "context canceled")
+        if len(body) > MAX_BODY:
+            return self.error(413, "request body too large")
+        try:
+            doc = json.loads(body)
+        except ValueError:
+            return self.error(500 if "bad_json_500" in s.faults else 400, "invalid JSON")
+        problem = invalid(doc, s.models)
+        if problem:
+            return self.error(400, problem)
+        with s.lock:
+            cached = None if "no_cache" in s.faults else s.cache.get(body)
+            if cached:
+                s.counts["cache_hit"] += 1
+        stream = bool(doc.get("stream"))
+        if cached:
+            return self.send(200, cached, "text/event-stream" if stream else "application/json", close=stream)
+        rid, created = "chatcmpl-" + uuid.uuid4().hex, int(time.time())
+        words = [f"w{i} " for i in range(min(int(doc.get("max_tokens", 16)), 20))]
+        if not stream:
+            data = json.dumps({"id": rid, "object": "chat.completion", "created": created, "model": doc["model"],
+                               "choices": [{"index": 0, "message": {"role": "assistant", "content": "".join(words)},
+                                            "finish_reason": "stop"}]}).encode()
+            with s.lock:
+                s.cache[body] = data
+            return self.send(200, data)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Connection", "close")
+        self.close_connection = True
+        self.end_headers()
+
+        def event(delta, finish=None):
+            return ("data: " + json.dumps({"id": rid, "object": "chat.completion.chunk", "created": created,
+                    "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}) + "\n\n").encode()
+        out = [event({"role": "assistant"})] + [event({"content": w}) for w in words]
+        out += [event({}, "stop"), b"data: [DONE]\n\n"]
+        try:
+            for chunk in out:
+                self.wfile.write(chunk)
+                self.wfile.flush()
+                time.sleep(0.02)
+        except (BrokenPipeError, ConnectionResetError):
+            with s.lock:
+                s.counts["client_cancelled"] += 1
+                if "drop_breaks" in s.faults:
+                    s.poisoned = 1000
+            return
+        with s.lock:
+            s.counts[("http", "200")] += 1
+            s.cache[body] = b"".join(out)
