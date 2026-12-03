@@ -7,12 +7,16 @@ from stub_gateway import Stub  # noqa: E402
 
 CLIENT = "client-key-for-the-self-test-0001"
 ADMIN = "admin-key-for-the-self-test-00002"
-FAST = ["--stall", "2", "--same", "2", "--fresh", "3", "--parallel", "4", "--drop-wait", "0.3"]
+BASELINE = "baseline-key-for-the-self-test-03"
+HARD_MODEL = "Qwen/Qwen2.5-7B-Instruct"
+FAST = ["--stall", "2", "--same", "2", "--fresh", "3", "--parallel", "4", "--drop-wait", "0.3",
+        "--hard-repeats", "2", "--poc-window", "1", "--poc-interval", "0.2", "--chain-poll", "0.2"]
 
 
 def run(groups, faults=(), admin=True, extra=()):
     with Stub(CLIENT, ADMIN, faults=faults) as stub, tempfile.TemporaryDirectory() as tmp:
-        env = {"GATEWAY_URL": stub.url, "GATEWAY_CLIENT_KEY": CLIENT}
+        env = {"GATEWAY_URL": stub.url, "GATEWAY_CLIENT_KEY": CLIENT,
+               "GATEWAY_CHAIN_RPC": stub.url + "/chain-rpc", "GATEWAY_CHAIN_API": stub.url + "/chain-api"}
         if admin:
             env["GATEWAY_ADMIN_KEY"] = ADMIN
         report = os.path.join(tmp, "report.json")
@@ -31,11 +35,12 @@ def verdicts(rows, group):
 
 class Healthy(unittest.TestCase):
     def test_every_group_passes(self):
-        code, rows, text, _ = run(list(gr.GROUPS))
+        groups = [g for g in gr.GROUPS if g != "hard-prompts"]
+        code, rows, text, _ = run(groups)
         failed = [r for r in rows if r["verdict"] != "PASS"]
         self.assertEqual(failed, [])
         self.assertEqual(code, 0)
-        self.assertEqual({r["group"] for r in rows}, set(gr.GROUPS))
+        self.assertEqual({r["group"] for r in rows}, set(groups))
         self.assertNotIn(CLIENT, text)
         self.assertNotIn(ADMIN, text)
 
@@ -73,9 +78,43 @@ class NoTarget(unittest.TestCase):
                 summary = f.read()
         self.assertEqual(code, 0)
         self.assertEqual({r["verdict"] for r in rows}, {"SKIP"})
-        self.assertEqual(len(rows), len(gr.GROUPS))
+        self.assertEqual(len(rows), len(gr.DEFAULT_GROUPS))
+        self.assertNotIn("poc-start", {r["group"] for r in rows})
         self.assertIn("is not set", out.getvalue())
         self.assertIn("FAIL 0", summary)
+
+
+class Comparison(unittest.TestCase):
+    def run_hard(self, baseline_faults=(), baseline=True):
+        models = ("m/one", HARD_MODEL)
+        with Stub(CLIENT, ADMIN, models=models) as build, \
+                Stub(BASELINE, ADMIN, models=models, faults=baseline_faults) as base:
+            env = {"GATEWAY_URL": build.url, "GATEWAY_CLIENT_KEY": CLIENT}
+            if baseline:
+                env.update(GATEWAY_BASELINE_URL=base.url, GATEWAY_BASELINE_CLIENT_KEY=BASELINE)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = gr.main(FAST + ["--group", "hard-prompts"], env)
+        return code, out.getvalue()
+
+    def test_counts_both_builds_without_a_verdict(self):
+        code, out = self.run_hard(baseline_faults=["empty_answers"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.count("INFO hard-prompts"), 2)
+        self.assertIn("build: answered 2, empty 0, refused 0; baseline: answered 0, empty 2, refused 0", out)
+        self.assertNotIn(BASELINE, out)
+
+    def test_skip_without_baseline(self):
+        code, out = self.run_hard(baseline=False)
+        self.assertEqual(code, 0)
+        self.assertIn("SKIP hard-prompts", out)
+
+    def test_prompts_file(self):
+        with open(os.path.join(os.path.dirname(gr.__file__), "hard-prompts.jsonl"), encoding="utf-8") as f:
+            prompts = [json.loads(line) for line in f]
+        self.assertEqual([p["id"] for p in prompts], ["long-persian-instructions", "long-markdown-page"])
+        for p in prompts:
+            self.assertEqual(p["messages"][-1]["role"], "user")
+            self.assertGreater(len(p["messages"][-1]["content"]), 6000)
 
 
 class Addresses(unittest.TestCase):
@@ -132,6 +171,9 @@ class Faults(unittest.TestCase):
 
     def test_path_bypass(self):
         self.assert_fail(["admin"], "path_bypass", "admin", "GET /v1/admin/../admin/state no bypass")
+
+    def test_capacity_refusals_at_poc_start(self):
+        self.assert_fail(["poc-start"], "poc_no_capacity", "poc-start", "no escrow capacity around the PoC start")
 
     def test_drop_breaks_later_requests(self):
         self.assert_fail(["stream-drop"], "drop_breaks", "stream-drop", "client drops mid-stream")

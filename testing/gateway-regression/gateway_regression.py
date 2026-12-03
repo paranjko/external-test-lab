@@ -7,18 +7,25 @@ Settings come only from the environment, so no key reaches the command line, the
   GATEWAY_ADMIN_KEY   optional; the checks that need it are SKIP without it
   GATEWAY_ADMIN_URL   optional; where admin routes and /metrics answer, default GATEWAY_URL
   GATEWAY_MODELS      optional, comma-separated; default: the models listed by /v1/models
-Usage: gateway_regression.py [--group NAME ...] [--report FILE] [--markdown FILE]
-       [--stall 40] [--same 3] [--fresh 20] [--parallel 8]
-Exit 0 when no check is FAIL, 1 otherwise. Without GATEWAY_URL or GATEWAY_CLIENT_KEY every check is SKIP.
+  GATEWAY_BASELINE_URL, GATEWAY_BASELINE_CLIENT_KEY   the baseline build for hard-prompts
+  GATEWAY_CHAIN_RPC, GATEWAY_CHAIN_API                the chain for poc-start
+Usage: gateway_regression.py [--group NAME ...] [--report FILE] [--markdown FILE] [options, see --help]
+poc-start waits for the next PoC start and runs only when named. Exit 0 when no check is FAIL, 1 otherwise.
+Without GATEWAY_URL or GATEWAY_CLIENT_KEY every check is SKIP.
 """
 import argparse, collections, concurrent.futures, contextlib, http.client, json, os, socket, ssl, sys, time, urllib.parse, uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cases  # noqa: E402
 
-GROUPS = ("smoke", "keys", "bad-client", "admin", "body-stall", "cache", "stream-drop")
+GROUPS = ("smoke", "keys", "bad-client", "admin", "body-stall", "cache", "stream-drop", "hard-prompts", "poc-start")
+DEFAULT_GROUPS = GROUPS[:-1]
 CHAT = "/v1/chat/completions"
 Answer = collections.namedtuple("Answer", "status headers body seconds error")
+
+
+class ChainError(Exception):
+    pass
 
 
 class Report:
@@ -153,6 +160,10 @@ class Pack:
         self.key = env["GATEWAY_CLIENT_KEY"].strip()
         self.admin_key = (env.get("GATEWAY_ADMIN_KEY") or "").strip()
         self.models = [m.strip() for m in (env.get("GATEWAY_MODELS") or "").split(",") if m.strip()]
+        self.baseline_url = urllib.parse.urlsplit((env.get("GATEWAY_BASELINE_URL") or "").strip())
+        self.baseline_key = (env.get("GATEWAY_BASELINE_CLIENT_KEY") or "").strip()
+        self.chain_rpc = urllib.parse.urlsplit((env.get("GATEWAY_CHAIN_RPC") or "").strip())
+        self.chain_api = urllib.parse.urlsplit((env.get("GATEWAY_CHAIN_API") or "").strip())
         self.opts, self.rep = opts, report
         self.run = time.strftime("gwreg-%Y%m%dT%H%M%SZ-", time.gmtime()) + uuid.uuid4().hex[:4]
 
@@ -390,6 +401,89 @@ class Pack:
                      f"dropped after the first content; the next request: {brief(a)[:80]}; "
                      "the cancel in the gateway log is not seen by a client")
 
+    def kind(self, a, stream):
+        if a.status != 200:
+            return "refused"
+        view = sse(a.body) if stream else completion(a.body)
+        return "answered" if view and view["text"] else "empty"
+
+    def hard_prompts(self):
+        check = "build against the baseline"
+        if not self.baseline_url.netloc or not self.baseline_key:
+            return self.rep.add("hard-prompts", check, "SKIP", "GATEWAY_BASELINE_URL or GATEWAY_BASELINE_CLIENT_KEY is not set")
+        bad = unsafe_url("GATEWAY_BASELINE_URL", self.baseline_url)
+        if bad:
+            return self.rep.add("hard-prompts", check, "FAIL", bad + "; nothing was sent")
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "hard-prompts.jsonl"), encoding="utf-8") as f:
+            prompts = [json.loads(line) for line in f if line.strip()]
+        targets = (("build", self.url, self.key), ("baseline", self.baseline_url, self.baseline_key))
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            for prompt in prompts:
+                name = prompt.pop("id")
+                if prompt["model"] not in self.models:
+                    self.rep.add("hard-prompts", name, "SKIP", f"{prompt['model']} is not served by the build")
+                    continue
+                counts = {t: collections.Counter() for t, _, _ in targets}
+                for n in range(self.opts.hard_repeats):
+                    body = json.loads(json.dumps(prompt))
+                    body["messages"][-1]["content"] += f"\n[{self.run} {name} {n}]"
+                    data = json.dumps(body, ensure_ascii=False).encode()
+                    futures = {t: pool.submit(call, url, "POST", CHAT, key, data, timeout=180) for t, url, key in targets}
+                    for t, fut in futures.items():
+                        counts[t][self.kind(fut.result(), prompt.get("stream"))] += 1
+                detail = "; ".join(f"{t}: " + ", ".join(f"{k} {c[k]}" for k in ("answered", "empty", "refused"))
+                                   for t, c in counts.items())
+                self.rep.add("hard-prompts", name, "INFO", f"{self.opts.hard_repeats} each, sent at once: {detail}")
+
+    def chain_value(self, url, route, *keys):
+        a = call(url, "GET", route, timeout=30)
+        try:
+            value = json.loads(a.body)
+            for k in keys:
+                value = value[k]
+            return int(value)
+        except (ValueError, KeyError, TypeError, IndexError):
+            raise ChainError(f"{route}: {brief(a)[:80]}")
+
+    def height(self):
+        return self.chain_value(self.chain_rpc, "/status", "result", "sync_info", "latest_block_height")
+
+    def poc_start(self):
+        o, check = self.opts, "no escrow capacity around the PoC start"
+        if not self.chain_rpc.netloc or not self.chain_api.netloc:
+            return self.rep.add("poc-start", check, "SKIP", "GATEWAY_CHAIN_RPC or GATEWAY_CHAIN_API is not set")
+        try:
+            target = (self.chain_value(self.chain_api, "/epoch_info", "latest_epoch", "poc_start_block_height")
+                      + self.chain_value(self.chain_api, "/params", "params", "epoch_params", "epoch_length"))
+            t0, h0 = time.time(), self.height()
+            while True:
+                time.sleep(o.chain_poll)
+                h, t = self.height(), time.time()
+                if h >= target:
+                    return self.rep.add("poc-start", check, "SKIP", f"block {target} came before the window opened")
+                if h > h0 and (target - h) * (t - t0) / (h - h0) <= o.poc_window:
+                    break
+                if t - t0 > o.poc_wait_max:
+                    return self.rep.add("poc-start", check, "SKIP", f"block {target} not reached in {o.poc_wait_max:g} s")
+            sent, seen, started = [], None, time.time()
+            with concurrent.futures.ThreadPoolExecutor(64) as pool:
+                while seen is None or time.time() - seen < o.poc_window:
+                    tick = time.time()
+                    sent.append((tick, pool.submit(self.ok_request, f"poc-{len(sent)}")))
+                    if seen is None and self.height() >= target:
+                        seen = time.time()
+                    if seen is None and time.time() - started > 10 * o.poc_window:
+                        return self.rep.add("poc-start", check, "FAIL", f"the chain did not reach block {target}")
+                    time.sleep(max(0.0, o.poc_interval - (time.time() - tick)))
+            answers = [a.result() for t, a in sent if abs(t - seen) <= o.poc_window]
+        except ChainError as e:
+            return self.rep.add("poc-start", check, "FAIL", f"cannot read the chain: {e}")
+        capacity = [a for a in answers if b"no escrow capacity" in a.body.lower()]
+        statuses = " ".join(f"{s}:{c}" for s, c in sorted(collections.Counter(a.status for a in answers).items()))
+        self.rep.add("poc-start", check, "FAIL" if capacity else "PASS",
+                     f"block {target} at {time.strftime('%H:%M:%S', time.gmtime(seen))} UTC; "
+                     f"{len(answers)} requests within {o.poc_window:g} s of it: {statuses}; no escrow capacity: {len(capacity)}")
+
 
 class Prefixed:
     """Bytes already read from the socket, then the socket file."""
@@ -436,7 +530,7 @@ def unsafe_url(name, url):
 
 
 def run(env, groups, opts):
-    rep = Report([env.get("GATEWAY_CLIENT_KEY", "").strip(), env.get("GATEWAY_ADMIN_KEY", "").strip()])
+    rep = Report([env.get(k, "").strip() for k in ("GATEWAY_CLIENT_KEY", "GATEWAY_ADMIN_KEY", "GATEWAY_BASELINE_CLIENT_KEY")])
     if not env.get("GATEWAY_URL", "").strip() or not env.get("GATEWAY_CLIENT_KEY", "").strip():
         for g in groups:
             rep.add(g, "all checks", "SKIP", "GATEWAY_URL or GATEWAY_CLIENT_KEY is not set: no gateway to check")
@@ -455,7 +549,7 @@ def run(env, groups, opts):
 
 def markdown(rep):
     c = rep.counts()
-    lines = [f"PASS {c['PASS']}, FAIL {c['FAIL']}, SKIP {c['SKIP']}", "",
+    lines = [f"PASS {c['PASS']}, FAIL {c['FAIL']}, SKIP {c['SKIP']}, INFO {c['INFO']}", "",
              "| Verdict | Group | Check | Detail |", "|---|---|---|---|"]
     for r in rep.rows:
         detail = r["detail"].replace("|", "\\|")
@@ -473,13 +567,18 @@ def main(argv=None, env=None):
     ap.add_argument("--fresh", type=int, default=20, help="requests on new connections after the stall")
     ap.add_argument("--parallel", type=int, default=8, help="connections at once with one key")
     ap.add_argument("--drop-wait", type=float, default=2, help="seconds between the drop and the next request")
+    ap.add_argument("--hard-repeats", type=int, default=50, help="sends of each hard prompt to each build")
+    ap.add_argument("--poc-window", type=float, default=30, help="seconds before and after the PoC start")
+    ap.add_argument("--poc-interval", type=float, default=3, help="seconds between requests around the PoC start")
+    ap.add_argument("--poc-wait-max", type=float, default=10800, help="longest wait for the next PoC start, s")
+    ap.add_argument("--chain-poll", type=float, default=3, help="seconds between chain height reads")
     opts = ap.parse_args(argv)
     env = os.environ if env is None else env
-    groups = opts.group or list(GROUPS)
+    groups = opts.group or list(DEFAULT_GROUPS)
     started = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     rep = run(env, groups, opts)
     c = rep.counts()
-    print(f"PASS {c['PASS']}  FAIL {c['FAIL']}  SKIP {c['SKIP']}")
+    print(f"PASS {c['PASS']}  FAIL {c['FAIL']}  SKIP {c['SKIP']}  INFO {c['INFO']}")
     if opts.report:
         with open(opts.report, "w") as f:
             json.dump({"started": started, "finished": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

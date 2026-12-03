@@ -9,7 +9,8 @@ import collections, http.server, json, posixpath, re, socket, threading, time, u
 import cases
 
 FAULTS = ("wrong_key_ok", "bad_json_500", "no_cache", "stall_poisons", "stall_waits", "admin_open",
-          "path_bypass", "drop_breaks")
+          "path_bypass", "drop_breaks", "poc_no_capacity", "empty_answers")
+BLOCK_S, EPOCH, POC_IN = 0.2, 100, 20
 MAX_BODY = 10 << 20
 FIELDS = {"model", "messages", "max_tokens", "stream", "temperature", "top_p", "stop"}
 ROLES = {"system", "user", "assistant", "tool"}
@@ -54,6 +55,7 @@ class Stub:
         self.body_timeout, self.faults = body_timeout, set(faults)
         self.counts = collections.Counter()
         self.cache, self.poisoned, self.lock = {}, 0, threading.RLock()
+        self.t0, self.h0 = time.time(), 1000
         stub = self
 
         class Handler(StubHandler):
@@ -70,6 +72,21 @@ class Stub:
     def __exit__(self, *_):
         self.server.shutdown()
         self.server.server_close()
+
+    def height(self):
+        return self.h0 + int((time.time() - self.t0) / BLOCK_S)
+
+    def poc_time(self):
+        return self.t0 + POC_IN * BLOCK_S
+
+    def chain(self, path):
+        if path == "/chain-rpc/status":
+            return {"result": {"sync_info": {"latest_block_height": str(self.height())}}}
+        if path == "/chain-api/epoch_info":
+            return {"latest_epoch": {"index": "7", "poc_start_block_height": str(self.h0 + POC_IN - EPOCH)}}
+        if path == "/chain-api/params":
+            return {"params": {"epoch_params": {"epoch_length": str(EPOCH)}}}
+        return None
 
     def metrics(self):
         lines = [f'devshard_http_requests_total{{status="{k[1]}"}} {n}'
@@ -142,6 +159,9 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
             if self.bearer() != s.admin_key and "admin_open" not in s.faults:
                 return self.error(401, "Invalid admin API key.")
             return self.admin(path)
+        chain = s.chain(path)
+        if chain is not None:
+            return self.send(200, json.dumps(chain))
         if path == "/metrics":
             return self.send(200, s.metrics(), "text/plain; version=0.0.4")
         key = self.bearer()
@@ -166,6 +186,8 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
             if s.poisoned:
                 s.poisoned -= 1
                 return self.error(502, "context canceled")
+        if "poc_no_capacity" in s.faults and abs(time.time() - s.poc_time()) < 1:
+            return self.error(503, "no escrow capacity: all escrows are parked")
         if len(body) > MAX_BODY:
             return self.error(413, "request body too large")
         try:
@@ -183,7 +205,7 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
         if cached:
             return self.send(200, cached, "text/event-stream" if stream else "application/json", close=stream)
         rid, created = "chatcmpl-" + uuid.uuid4().hex, int(time.time())
-        words = [f"w{i} " for i in range(min(int(doc.get("max_tokens", 16)), 20))]
+        words = [] if "empty_answers" in s.faults else [f"w{i} " for i in range(min(int(doc.get("max_tokens", 16)), 20))]
         if not stream:
             data = json.dumps({"id": rid, "object": "chat.completion", "created": created, "model": doc["model"],
                                "choices": [{"index": 0, "message": {"role": "assistant", "content": "".join(words)},
