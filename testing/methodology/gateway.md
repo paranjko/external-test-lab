@@ -64,7 +64,8 @@ The install is done by the instructions that come with the build. A build withou
 | Group | Checks | Expected |
 |---|---|---|
 | Keys | a request with a wrong key; a request without a key | both are refused; a wrong key gets `401` |
-| Bad client | broken JSON; a body over the limit; an unknown model; `max_tokens` over the limit; a client that drops in the middle of a stream; many connections with one key | a clear `4xx` answer and a log line; other requests are not affected |
+| Bad client | broken JSON; a body over the limit; an unknown model; `max_tokens` over the limit; many connections with one key | a clear `4xx` answer and a log line; other requests are not affected |
+| Client drops mid-stream | a client closes the connection in the middle of a stream | the gateway stops work on that request and logs the cancel; other requests are not affected |
 | Hard prompts | prompts where hosts answer with one empty token or fail validation, 100 to 200 requests through the build and the baseline | the share of client refusals is compared with the baseline, without a threshold |
 | Stalled request body | one request whose body stalls for 40 s, then 3 requests on the same connection and 20 on new ones | only the stalled request is refused; the refusal is in the log and in the HTTP response counter |
 | PoC start | client answers in the 30 s before and after each PoC start | 0 `no escrow capacity` answers |
