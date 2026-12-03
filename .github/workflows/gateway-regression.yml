@@ -1,0 +1,52 @@
+name: gateway-regression
+
+on:
+  workflow_dispatch:
+    inputs:
+      groups:
+        description: Groups to run, space-separated; empty runs all
+        required: false
+        default: ''
+  schedule:
+    - cron: '17 3 * * *'
+
+concurrency:
+  group: gateway-regression
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    if: github.repository == 'paranjko/external-test-lab'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the pack against the stand gateway
+        env:
+          GATEWAY_URL: ${{ secrets.GATEWAY_REGRESSION_URL }}
+          GATEWAY_ADMIN_URL: ${{ secrets.GATEWAY_REGRESSION_ADMIN_URL }}
+          GATEWAY_CLIENT_KEY: ${{ secrets.GATEWAY_REGRESSION_CLIENT_KEY }}
+          GATEWAY_ADMIN_KEY: ${{ secrets.GATEWAY_REGRESSION_ADMIN_KEY }}
+          GATEWAY_MODELS: ${{ vars.GATEWAY_REGRESSION_MODELS }}
+          PACK_GROUPS: ${{ inputs.groups }}
+        run: |
+          set -euo pipefail
+          for v in "$GATEWAY_URL" "$GATEWAY_CLIENT_KEY" "$GATEWAY_ADMIN_KEY"; do
+            [ -z "$v" ] || echo "::add-mask::$v"
+          done
+          args=()
+          for g in $PACK_GROUPS; do args+=(--group "$g"); done
+          python3 -I testing/gateway-regression/gateway_regression.py "${args[@]}" \
+            --report gateway-regression.json --markdown "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gateway-regression
+          path: gateway-regression.json
+          if-no-files-found: ignore
+          retention-days: 30
