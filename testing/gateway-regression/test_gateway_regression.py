@@ -175,6 +175,9 @@ class Faults(unittest.TestCase):
     def test_capacity_refusals_at_poc_start(self):
         self.assert_fail(["poc-start"], "poc_no_capacity", "poc-start", "no escrow capacity around the PoC start")
 
+    def test_unreachable_gateway_at_poc_start(self):
+        self.assert_fail(["poc-start"], "chat_down", "poc-start", "no escrow capacity around the PoC start")
+
     def test_drop_breaks_later_requests(self):
         self.assert_fail(["stream-drop"], "drop_breaks", "stream-drop", "client drops mid-stream")
 

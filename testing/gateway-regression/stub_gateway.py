@@ -9,7 +9,7 @@ import collections, http.server, json, posixpath, re, socket, threading, time, u
 import cases
 
 FAULTS = ("wrong_key_ok", "bad_json_500", "no_cache", "stall_poisons", "stall_waits", "admin_open",
-          "path_bypass", "drop_breaks", "poc_no_capacity", "empty_answers")
+          "path_bypass", "drop_breaks", "poc_no_capacity", "empty_answers", "chat_down")
 BLOCK_S, EPOCH, POC_IN = 0.2, 100, 20
 MAX_BODY = 10 << 20
 FIELDS = {"model", "messages", "max_tokens", "stream", "temperature", "top_p", "stop"}
@@ -186,6 +186,9 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
             if s.poisoned:
                 s.poisoned -= 1
                 return self.error(502, "context canceled")
+        if "chat_down" in s.faults:
+            self.close_connection = True
+            return
         if "poc_no_capacity" in s.faults and abs(time.time() - s.poc_time()) < 1:
             return self.error(503, "no escrow capacity: all escrows are parked")
         if len(body) > MAX_BODY:

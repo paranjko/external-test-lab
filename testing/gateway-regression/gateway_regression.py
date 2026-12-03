@@ -480,9 +480,11 @@ class Pack:
             return self.rep.add("poc-start", check, "FAIL", f"cannot read the chain: {e}")
         capacity = [a for a in answers if b"no escrow capacity" in a.body.lower()]
         statuses = " ".join(f"{s}:{c}" for s, c in sorted(collections.Counter(a.status for a in answers).items()))
-        self.rep.add("poc-start", check, "FAIL" if capacity else "PASS",
+        served = sum(a.status == 200 for a in answers)
+        self.rep.add("poc-start", check, "PASS" if served and not capacity else "FAIL",
                      f"block {target} at {time.strftime('%H:%M:%S', time.gmtime(seen))} UTC; "
-                     f"{len(answers)} requests within {o.poc_window:g} s of it: {statuses}; no escrow capacity: {len(capacity)}")
+                     f"{len(answers)} requests within {o.poc_window:g} s of it: {statuses}; no escrow capacity: {len(capacity)}"
+                     + ("" if served else "; no request got 200, so the window shows nothing"))
 
 
 class Prefixed:
