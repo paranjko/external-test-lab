@@ -74,6 +74,11 @@ class Healthy(unittest.TestCase):
         self.assertEqual(verdicts(rows, "admin")["admin state with the admin key"], "SKIP")
         self.assertEqual(verdicts(rows, "cache")["cache hit counter"], "PASS")
 
+    def test_poc_start_survives_missed_chain_reads(self):
+        code, rows, _, _ = run(["poc-start"], faults=["chain_flaky"])
+        self.assertEqual(code, 0)
+        self.assertEqual(set(verdicts(rows, "poc-start").values()), {"PASS"})
+
     def test_reasoning_counts_as_an_answer(self):
         code, rows, _, _ = run(["smoke"], faults=["reasoning_only"])
         self.assertEqual(code, 0)

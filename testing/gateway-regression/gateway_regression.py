@@ -443,14 +443,17 @@ class Pack:
                 self.rep.add("hard-prompts", name, "INFO", f"{self.opts.hard_repeats} each, sent at once: {detail}")
 
     def chain_value(self, url, route, *keys):
-        a = call(url, "GET", route, timeout=30)
-        try:
-            value = json.loads(a.body)
-            for k in keys:
-                value = value[k]
-            return int(value)
-        except (ValueError, KeyError, TypeError, IndexError):
-            raise ChainError(f"{route}: {brief(a)[:80]}")
+        for attempt in range(self.opts.chain_retries + 1):
+            a = call(url, "GET", route, timeout=30)
+            try:
+                value = json.loads(a.body)
+                for k in keys:
+                    value = value[k]
+                return int(value)
+            except (ValueError, KeyError, TypeError, IndexError):
+                if attempt == self.opts.chain_retries:
+                    raise ChainError(f"{route}: {brief(a)[:80]} after {attempt + 1} tries")
+                time.sleep(self.opts.chain_poll)
 
     def height(self):
         return self.chain_value(self.chain_rpc, "/status", "result", "sync_info", "latest_block_height")
@@ -582,6 +585,7 @@ def main(argv=None, env=None):
     ap.add_argument("--poc-interval", type=float, default=3, help="seconds between requests around the PoC start")
     ap.add_argument("--poc-wait-max", type=float, default=10800, help="longest wait for the next PoC start, s")
     ap.add_argument("--chain-poll", type=float, default=3, help="seconds between chain height reads")
+    ap.add_argument("--chain-retries", type=int, default=10, help="failed chain reads in a row before FAIL")
     opts = ap.parse_args(argv)
     env = os.environ if env is None else env
     groups = opts.group or list(DEFAULT_GROUPS)

@@ -10,7 +10,7 @@ import cases
 
 FAULTS = ("wrong_key_ok", "bad_json_500", "no_cache", "stall_poisons", "stall_waits", "admin_open",
           "path_bypass", "drop_breaks", "poc_no_capacity", "empty_answers", "chat_down",
-          "reasoning_only")
+          "reasoning_only", "chain_flaky")
 BLOCK_S, EPOCH, POC_IN = 0.2, 100, 20
 MAX_BODY = 10 << 20
 FIELDS = {"model", "messages", "max_tokens", "stream", "temperature", "top_p", "stop"}
@@ -82,6 +82,9 @@ class Stub:
 
     def chain(self, path):
         if path == "/chain-rpc/status":
+            self.counts["chain_reads"] += 1
+            if "chain_flaky" in self.faults and self.counts["chain_reads"] % 3 == 0:
+                return {}
             return {"result": {"sync_info": {"latest_block_height": str(self.height())}}}
         if path == "/chain-api/epoch_info":
             return {"latest_epoch": {"index": "7", "poc_start_block_height": str(self.h0 + POC_IN - EPOCH)}}
