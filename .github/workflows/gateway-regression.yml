@@ -12,12 +12,13 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: '17 3 * * *'
+    - cron: '17 * * * *'
+    - cron: '47 3 * * *'
   repository_dispatch:
     types: [gateway-installed]
 
 concurrency:
-  group: gateway-regression
+  group: gateway-regression-${{ github.event.schedule || github.event_name }}
   cancel-in-progress: false
 
 permissions:
@@ -42,7 +43,7 @@ jobs:
           GATEWAY_BASELINE_URL: ${{ secrets.GATEWAY_REGRESSION_BASELINE_URL }}
           GATEWAY_BASELINE_CLIENT_KEY: ${{ secrets.GATEWAY_REGRESSION_BASELINE_CLIENT_KEY }}
           GATEWAY_MODELS: ${{ vars.GATEWAY_REGRESSION_MODELS }}
-          PACK_GROUPS: ${{ inputs.groups }}
+          PACK_GROUPS: ${{ github.event.schedule == '17 * * * *' && 'smoke keys admin cache stream-drop' || inputs.groups }}
         run: |
           set -euo pipefail
           for v in "$GATEWAY_URL" "$GATEWAY_CLIENT_KEY" "$GATEWAY_ADMIN_KEY" "$GATEWAY_METRICS_KEY" "$GATEWAY_BASELINE_URL" "$GATEWAY_BASELINE_CLIENT_KEY"; do
@@ -69,7 +70,9 @@ jobs:
           retention-days: 30
 
   poc-start:
-    if: github.repository == 'paranjko/external-test-lab' && (github.event_name != 'workflow_dispatch' || inputs.poc_start)
+    if: >-
+      github.repository == 'paranjko/external-test-lab' && github.event.schedule != '17 * * * *' &&
+      (github.event_name != 'workflow_dispatch' || inputs.poc_start)
     runs-on: ubuntu-latest
     timeout-minutes: 200
     steps:

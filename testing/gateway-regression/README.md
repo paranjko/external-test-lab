@@ -28,7 +28,7 @@ python3 testing/gateway-regression/gateway_regression.py --report report.json
 
 ## Workflow
 
-`gateway-regression` runs on demand, daily, and when a gateway install sends the `gateway-installed` event:
+`gateway-regression` runs the quick groups (`smoke`, `keys`, `admin`, `cache`, `stream-drop`) every hour, every group once a day, and every group on demand or when a gateway install sends the `gateway-installed` event:
 
 ```bash
 gh api repos/paranjko/external-test-lab/dispatches -f event_type=gateway-installed
