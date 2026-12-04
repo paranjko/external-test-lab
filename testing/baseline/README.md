@@ -4,8 +4,8 @@ Maximum throughput of each DevNet model through the gateway, measured in fixed r
 
 | File | What |
 |---|---|
-| `load.py` | Open-loop load in rate steps through an OpenAI-compatible gateway. Every request is a dataset row with a unique tag, so no answer comes from a cache. Per request: time to first token, full time, status, error class, tokens, finish reason |
-| `summary.py` | Table per step: completed requests and output tokens per second, time to first token and full time (p50, p95, p99), errors by type |
+| `load.py` | Open-loop load in rate steps through an OpenAI-compatible gateway. Every request is a dataset row with a unique tag, so no answer comes from a cache. Per request: time to first token (reasoning included), to the first answer token, full time, status, error class, tokens, finish reason |
+| `summary.py` | Table per step: completed requests and output tokens per second, time to first token and full time (p50, p95, p99), time to the first answer token (p50, p95), errors by type |
 | `vllm-sample.sh` | Read only: running and waiting requests, KV cache use and token counters of vLLM on each ML host, every 5 s |
 
 Host CPU, memory and GPU during a run: `../devshard-v6-load/remote-node-sampler.sh`.

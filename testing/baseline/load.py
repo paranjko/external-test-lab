@@ -55,6 +55,7 @@ ctx = ssl.create_default_context()
 def write(rec):
     with lock:
         log.write(json.dumps(rec) + "\n")
+        log.flush()
 
 
 def body_for(n):
@@ -103,8 +104,11 @@ def one(n, stage):
                     break
                 for choice in chunk.get("choices") or []:
                     delta = choice.get("delta") or {}
-                    if "first_token_s" not in rec and (delta.get("content") or delta.get("reasoning_content")):
+                    if "first_token_s" not in rec and (delta.get("content") or delta.get("reasoning")
+                                                       or delta.get("reasoning_content")):
                         rec["first_token_s"] = time.monotonic() - t0
+                    if "first_content_s" not in rec and delta.get("content"):
+                        rec["first_content_s"] = time.monotonic() - t0
                     if choice.get("finish_reason"):
                         rec["finish"] = choice["finish_reason"]
                 if chunk.get("usage"):
