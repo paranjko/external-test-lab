@@ -11,7 +11,7 @@ import cases
 FAULTS = ("wrong_key_ok", "bad_json_500", "no_cache", "stall_poisons", "stall_waits", "admin_open",
           "path_bypass", "drop_breaks", "poc_no_capacity", "empty_answers", "chat_down",
           "reasoning_only", "chain_flaky",
-          "poc_refuses_second_model")
+          "poc_refuses_second_model", "preserve_first_only")
 BLOCK_S, EPOCH, POC_IN = 0.2, 100, 20
 MAX_BODY = 10 << 20
 FIELDS = {"model", "messages", "max_tokens", "stream", "temperature", "top_p", "stop"}
@@ -89,6 +89,10 @@ class Stub:
             return {"result": {"sync_info": {"latest_block_height": str(self.height())}}}
         if path == "/chain-api/epoch_info":
             return {"latest_epoch": {"index": "7", "poc_start_block_height": str(self.h0 + POC_IN - EPOCH)}}
+        if path == "/chain-api/preserved_nodes_snapshot":
+            kept = self.models[:1] if "preserve_first_only" in self.faults else self.models
+            return {"snapshot": {"episode_anchor_height": str(self.h0 + POC_IN), "model_preserved_nodes": [
+                {"model_id": m, "participants": [{"participant_id": "p", "node_ids": ["n"]}]} for m in kept]}}
         if path == "/chain-api/params":
             return {"params": {"epoch_params": {"epoch_length": str(EPOCH)}}}
         return None

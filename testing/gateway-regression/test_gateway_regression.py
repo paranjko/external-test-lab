@@ -209,6 +209,15 @@ class Faults(unittest.TestCase):
         self.assertRegex(detail, r"before 200:\d+; after (200:\d+ )?503:\d+")
         self.assertEqual(code, 1)
 
+    def test_model_without_preserved_nodes_is_skipped(self):
+        code, rows, _, _ = run(["poc-start"], faults=["poc_refuses_second_model", "preserve_first_only"])
+        got = verdicts(rows, "poc-start")
+        self.assertEqual(got, {"m/one: no escrow capacity around the PoC start": "PASS",
+                               "m/two: no escrow capacity around the PoC start": "SKIP"})
+        detail = next(r["detail"] for r in rows if r["check"].startswith("m/two"))
+        self.assertIn("kept no node of this model", detail)
+        self.assertEqual(code, 0)
+
     def test_drop_breaks_later_requests(self):
         self.assert_fail(["stream-drop"], "drop_breaks", "stream-drop", "client drops mid-stream")
 

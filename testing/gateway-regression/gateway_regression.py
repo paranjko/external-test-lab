@@ -455,6 +455,18 @@ class Pack:
                     raise ChainError(f"{route}: {brief(a)[:80]} after {attempt + 1} tries")
                 time.sleep(self.opts.chain_poll)
 
+    def preserved_models(self, anchor):
+        """Models the chain kept on inference for the PoC that starts at anchor, or None when unknown."""
+        a = call(self.chain_api, "GET", "/preserved_nodes_snapshot", timeout=30)
+        try:
+            snap = json.loads(a.body)["snapshot"]
+            if int(snap["episode_anchor_height"]) != anchor:
+                return None
+            return {m["model_id"] for m in snap.get("model_preserved_nodes") or []
+                    if any(p.get("node_ids") for p in m.get("participants") or [])}
+        except (ValueError, KeyError, TypeError):
+            return None
+
     def height(self):
         return self.chain_value(self.chain_rpc, "/status", "result", "sync_info", "latest_block_height")
 
@@ -491,6 +503,7 @@ class Pack:
         except ChainError as e:
             return self.rep.add("poc-start", check, "FAIL", f"cannot read the chain: {e}")
         at = time.strftime("%H:%M:%S", time.gmtime(seen))
+        preserved = self.preserved_models(target)
         for model in models:
             parts, refused, served = [], 0, 0
             for before, label in ((True, "before"), (False, "after")):
@@ -499,9 +512,14 @@ class Pack:
                 served += sum(a.status == 200 for a in got)
                 statuses = " ".join(f"{s}:{c}" for s, c in sorted(collections.Counter(a.status for a in got).items()))
                 parts.append(f"{label} {statuses or 'none'}")
-            self.rep.add("poc-start", f"{model}: {check}", "PASS" if served and not refused else "FAIL",
-                         f"block {target} at {at} UTC, {o.poc_window:g} s each side: {'; '.join(parts)}; "
-                         f"no escrow capacity: {refused}" + ("" if served else "; no request got 200"))
+            detail = (f"block {target} at {at} UTC, {o.poc_window:g} s each side: {'; '.join(parts)}; "
+                      f"no escrow capacity: {refused}")
+            if preserved is not None and model not in preserved:
+                verdict, detail = "SKIP", detail + "; the chain kept no node of this model on inference for this PoC"
+            else:
+                verdict = "PASS" if served and not refused else "FAIL"
+                detail += ("" if served else "; no request got 200") + ("" if preserved else "; preserved nodes unknown")
+            self.rep.add("poc-start", f"{model}: {check}", verdict, detail)
 
 
 class Prefixed:
