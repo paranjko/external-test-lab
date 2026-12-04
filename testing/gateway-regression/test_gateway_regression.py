@@ -8,7 +8,7 @@ from stub_gateway import Stub  # noqa: E402
 CLIENT = "client-key-for-the-self-test-0001"
 ADMIN = "admin-key-for-the-self-test-00002"
 BASELINE = "baseline-key-for-the-self-test-03"
-HARD_MODEL = "Qwen/Qwen2.5-7B-Instruct"
+HARD_MODEL = "Qwen/Qwen3-8B"
 FAST = ["--stall", "2", "--same", "2", "--fresh", "3", "--parallel", "4", "--drop-wait", "0.3",
         "--hard-repeats", "2", "--poc-window", "1", "--poc-interval", "0.2", "--chain-poll", "0.2"]
 
