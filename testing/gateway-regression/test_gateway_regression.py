@@ -195,10 +195,19 @@ class Faults(unittest.TestCase):
         self.assert_fail(["admin"], "path_bypass", "admin", "GET /v1/admin/../admin/state no bypass")
 
     def test_capacity_refusals_at_poc_start(self):
-        self.assert_fail(["poc-start"], "poc_no_capacity", "poc-start", "no escrow capacity around the PoC start")
+        self.assert_fail(["poc-start"], "poc_no_capacity", "poc-start", "m/one: no escrow capacity around the PoC start")
 
     def test_unreachable_gateway_at_poc_start(self):
-        self.assert_fail(["poc-start"], "chat_down", "poc-start", "no escrow capacity around the PoC start")
+        self.assert_fail(["poc-start"], "chat_down", "poc-start", "m/two: no escrow capacity around the PoC start")
+
+    def test_one_model_refused_after_the_poc_start(self):
+        code, rows, _, _ = run(["poc-start"], faults=["poc_refuses_second_model"])
+        got = verdicts(rows, "poc-start")
+        self.assertEqual(got, {"m/one: no escrow capacity around the PoC start": "PASS",
+                               "m/two: no escrow capacity around the PoC start": "FAIL"})
+        detail = next(r["detail"] for r in rows if r["check"].startswith("m/two"))
+        self.assertRegex(detail, r"before 200:\d+; after (200:\d+ )?503:\d+")
+        self.assertEqual(code, 1)
 
     def test_drop_breaks_later_requests(self):
         self.assert_fail(["stream-drop"], "drop_breaks", "stream-drop", "client drops mid-stream")

@@ -174,8 +174,8 @@ class Pack:
     def chat(self, body, key=None, timeout=120, rid=None):
         return call(self.url, "POST", CHAT, self.key if key is None else key, body, timeout=timeout, rid=rid)
 
-    def ok_request(self, tag):
-        return self.chat(chat_body(self.models[0], f"Reply with the word OK. [{self.run} {tag}]"))
+    def ok_request(self, tag, model=None):
+        return self.chat(chat_body(model or self.models[0], f"Reply with the word OK. [{self.run} {tag}]"))
 
     def metrics(self):
         if not self.metrics_key:
@@ -462,6 +462,7 @@ class Pack:
         o, check = self.opts, "no escrow capacity around the PoC start"
         if not self.chain_rpc.netloc or not self.chain_api.netloc:
             return self.rep.add("poc-start", check, "SKIP", "GATEWAY_CHAIN_RPC or GATEWAY_CHAIN_API is not set")
+        models = self.models
         try:
             target = (self.chain_value(self.chain_api, "/epoch_info", "latest_epoch", "poc_start_block_height")
                       + self.chain_value(self.chain_api, "/params", "params", "epoch_params", "epoch_length"))
@@ -479,22 +480,28 @@ class Pack:
             with concurrent.futures.ThreadPoolExecutor(64) as pool:
                 while seen is None or time.time() - seen < o.poc_window:
                     tick = time.time()
-                    sent.append((tick, pool.submit(self.ok_request, f"poc-{len(sent)}")))
+                    model = models[len(sent) % len(models)]
+                    sent.append((tick, model, pool.submit(self.ok_request, f"poc-{len(sent)}", model)))
                     if seen is None and self.height() >= target:
                         seen = time.time()
                     if seen is None and time.time() - started > 10 * o.poc_window:
                         return self.rep.add("poc-start", check, "FAIL", f"the chain did not reach block {target}")
                     time.sleep(max(0.0, o.poc_interval - (time.time() - tick)))
-            answers = [a.result() for t, a in sent if abs(t - seen) <= o.poc_window]
+            answers = [(t < seen, m, a.result()) for t, m, a in sent if abs(t - seen) <= o.poc_window]
         except ChainError as e:
             return self.rep.add("poc-start", check, "FAIL", f"cannot read the chain: {e}")
-        capacity = [a for a in answers if b"no escrow capacity" in a.body.lower()]
-        statuses = " ".join(f"{s}:{c}" for s, c in sorted(collections.Counter(a.status for a in answers).items()))
-        served = sum(a.status == 200 for a in answers)
-        self.rep.add("poc-start", check, "PASS" if served and not capacity else "FAIL",
-                     f"block {target} at {time.strftime('%H:%M:%S', time.gmtime(seen))} UTC; "
-                     f"{len(answers)} requests within {o.poc_window:g} s of it: {statuses}; no escrow capacity: {len(capacity)}"
-                     + ("" if served else "; no request got 200, so the window shows nothing"))
+        at = time.strftime("%H:%M:%S", time.gmtime(seen))
+        for model in models:
+            parts, refused, served = [], 0, 0
+            for before, label in ((True, "before"), (False, "after")):
+                got = [a for b, m, a in answers if m == model and b == before]
+                refused += sum(b"no escrow capacity" in a.body.lower() for a in got)
+                served += sum(a.status == 200 for a in got)
+                statuses = " ".join(f"{s}:{c}" for s, c in sorted(collections.Counter(a.status for a in got).items()))
+                parts.append(f"{label} {statuses or 'none'}")
+            self.rep.add("poc-start", f"{model}: {check}", "PASS" if served and not refused else "FAIL",
+                         f"block {target} at {at} UTC, {o.poc_window:g} s each side: {'; '.join(parts)}; "
+                         f"no escrow capacity: {refused}" + ("" if served else "; no request got 200"))
 
 
 class Prefixed:

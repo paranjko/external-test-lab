@@ -10,7 +10,8 @@ import cases
 
 FAULTS = ("wrong_key_ok", "bad_json_500", "no_cache", "stall_poisons", "stall_waits", "admin_open",
           "path_bypass", "drop_breaks", "poc_no_capacity", "empty_answers", "chat_down",
-          "reasoning_only", "chain_flaky")
+          "reasoning_only", "chain_flaky",
+          "poc_refuses_second_model")
 BLOCK_S, EPOCH, POC_IN = 0.2, 100, 20
 MAX_BODY = 10 << 20
 FIELDS = {"model", "messages", "max_tokens", "stream", "temperature", "top_p", "stop"}
@@ -204,6 +205,9 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
         problem = invalid(doc, s.models)
         if problem:
             return self.error(400, problem)
+        if ("poc_refuses_second_model" in s.faults and doc["model"] == s.models[1]
+                and 0 <= time.time() - s.poc_time() < 1.5):
+            return self.error(503, "no escrow capacity")
         with s.lock:
             cached = None if "no_cache" in s.faults else s.cache.get(body)
             if cached:
