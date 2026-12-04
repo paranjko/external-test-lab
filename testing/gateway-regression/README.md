@@ -4,10 +4,10 @@ Smoke (step 2) and regression (step 4) checks of the [gateway methodology](../me
 
 | Group | Checks | Expected |
 |---|---|---|
-| `smoke` | one request per model, with and without streaming | `200` with content and a finish reason; the stream ends with `[DONE]` |
+| `smoke` | one request per model, with and without streaming | `200` with content or reasoning text and a finish reason; the stream ends with `[DONE]` |
 | `keys` | a wrong key; no key | `401`; `401` or `403` |
 | `bad-client` | 23 malformed bodies, then a normal request; 8 connections at once with one key | a `4xx` for each body, never `5xx`; then `200`; every connection `200` or `429` |
-| `admin` | admin routes with no key, a wrong key and the client key; `..`, `//` and case tricks on their paths; with the admin key: `/v1/admin/state`, `/metrics`, an unknown escrow | closed (`401`, `403` or `404`, no admin body); `200`, `200` with `devshard_` metrics, `404` |
+| `admin` | admin routes with no key, a wrong key and the client key; `..`, `//` and case tricks on their paths; `/metrics` with its key; with the admin key: `/v1/admin/state`, an unknown escrow | closed (`401`, `403` or `404`, no admin body); `200` with `devshard_` metrics; `200`, `404` |
 | `body-stall` | one request whose body stalls for 40 s, then 3 requests on that connection and 20 on new ones | only the stalled request is refused; with the admin key, `devshard_http_requests_total{status="400"}` grows |
 | `cache` | the same request twice, with and without streaming | the repeat returns the first answer's id; with the admin key, `devshard_gateway_cache_hits_total` grows by 2 |
 | `stream-drop` | the client closes a stream after the first content | the next request gets `200` |
@@ -24,7 +24,7 @@ export GATEWAY_ADMIN_KEY=<admin key>          # optional
 python3 testing/gateway-regression/gateway_regression.py --report report.json
 ```
 
-`GATEWAY_ADMIN_URL` sets where admin routes answer if not at `GATEWAY_URL`; `GATEWAY_MODELS` limits the models (comma-separated, default `/v1/models`). `hard-prompts` needs `GATEWAY_BASELINE_URL` and `GATEWAY_BASELINE_CLIENT_KEY`; `poc-start` needs `GATEWAY_CHAIN_RPC` and `GATEWAY_CHAIN_API`. `--group` runs one group; `--help` lists the counts. Exit `0` with no `FAIL`, `1` otherwise. Without `GATEWAY_URL` or `GATEWAY_CLIENT_KEY` every check is `SKIP`. Keys are read only from the environment, are sent only over `https://` (`http://` only to `127.0.0.1`) and are replaced by `***` in every field of the output and the report.
+`GATEWAY_ADMIN_URL` sets where admin routes answer if not at `GATEWAY_URL`; `GATEWAY_METRICS_KEY` is the bearer for `/metrics` when it differs from the admin key; `GATEWAY_MODELS` limits the models (comma-separated, default `/v1/models`). `hard-prompts` needs `GATEWAY_BASELINE_URL` and `GATEWAY_BASELINE_CLIENT_KEY`; `poc-start` needs `GATEWAY_CHAIN_RPC` and `GATEWAY_CHAIN_API`. `--group` runs one group; `--help` lists the counts. Exit `0` with no `FAIL`, `1` otherwise. Without `GATEWAY_URL` or `GATEWAY_CLIENT_KEY` every check is `SKIP`. Keys are read only from the environment, are sent only over `https://` (`http://` only to `127.0.0.1`) and are replaced by `***` in every field of the output and the report.
 
 ## Workflow
 
@@ -39,7 +39,8 @@ A run with a `FAIL` posts the failed checks and the run link to Telegram.
 | Setting | Kind | For |
 |---|---|---|
 | `GATEWAY_REGRESSION_URL`, `GATEWAY_REGRESSION_CLIENT_KEY` | secret | every group |
-| `GATEWAY_REGRESSION_ADMIN_KEY`, `GATEWAY_REGRESSION_ADMIN_URL` | secret, optional | admin checks and counters |
+| `GATEWAY_REGRESSION_ADMIN_KEY`, `GATEWAY_REGRESSION_ADMIN_URL` | secret, optional | admin checks |
+| `GATEWAY_REGRESSION_METRICS_KEY` | secret, optional | `/metrics` and the counters, if it has its own key |
 | `GATEWAY_REGRESSION_BASELINE_URL`, `GATEWAY_REGRESSION_BASELINE_CLIENT_KEY` | secret, optional | `hard-prompts` |
 | `GATEWAY_REGRESSION_TELEGRAM_TOKEN`, `GATEWAY_REGRESSION_TELEGRAM_CHAT_ID`, `GATEWAY_REGRESSION_TELEGRAM_THREAD_ID` | secret, optional | the alert |
 | `GATEWAY_REGRESSION_MODELS` | variable, optional | the models to check |

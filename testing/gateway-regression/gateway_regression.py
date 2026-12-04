@@ -6,6 +6,7 @@ Settings come only from the environment, so no key reaches the command line, the
   GATEWAY_CLIENT_KEY  a client key of that gateway
   GATEWAY_ADMIN_KEY   optional; the checks that need it are SKIP without it
   GATEWAY_ADMIN_URL   optional; where admin routes and /metrics answer, default GATEWAY_URL
+  GATEWAY_METRICS_KEY optional; the bearer for /metrics, default GATEWAY_ADMIN_KEY
   GATEWAY_MODELS      optional, comma-separated; default: the models listed by /v1/models
   GATEWAY_BASELINE_URL, GATEWAY_BASELINE_CLIENT_KEY   the baseline build for hard-prompts
   GATEWAY_CHAIN_RPC, GATEWAY_CHAIN_API                the chain for poc-start
@@ -121,7 +122,8 @@ def sse(body):
         if ev.get("id") and ev["id"] not in ids:
             ids.append(ev["id"])
         for ch in ev.get("choices") or []:
-            text += (ch.get("delta") or {}).get("content") or ""
+            delta = ch.get("delta") or {}
+            text += "".join(delta.get(k) or "" for k in ("content", "reasoning", "reasoning_content"))
             finish = ch.get("finish_reason") or finish
     return {"id": ids[0] if ids else None, "ids": ids, "text": text, "finish": finish, "done": done}
 
@@ -131,7 +133,8 @@ def completion(body):
     try:
         doc = json.loads(body)
         ch = doc["choices"][0]
-        return {"id": doc.get("id"), "text": ch["message"].get("content") or "", "finish": ch.get("finish_reason")}
+        text = "".join(ch["message"].get(k) or "" for k in ("content", "reasoning", "reasoning_content"))
+        return {"id": doc.get("id"), "text": text, "finish": ch.get("finish_reason")}
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):
         return None
 
@@ -159,6 +162,7 @@ class Pack:
         self.admin_url = urllib.parse.urlsplit((env.get("GATEWAY_ADMIN_URL") or env["GATEWAY_URL"]).strip())
         self.key = env["GATEWAY_CLIENT_KEY"].strip()
         self.admin_key = (env.get("GATEWAY_ADMIN_KEY") or "").strip()
+        self.metrics_key = (env.get("GATEWAY_METRICS_KEY") or "").strip() or self.admin_key
         self.models = [m.strip() for m in (env.get("GATEWAY_MODELS") or "").split(",") if m.strip()]
         self.baseline_url = urllib.parse.urlsplit((env.get("GATEWAY_BASELINE_URL") or "").strip())
         self.baseline_key = (env.get("GATEWAY_BASELINE_CLIENT_KEY") or "").strip()
@@ -174,9 +178,9 @@ class Pack:
         return self.chat(chat_body(self.models[0], f"Reply with the word OK. [{self.run} {tag}]"))
 
     def metrics(self):
-        if not self.admin_key:
+        if not self.metrics_key:
             return None
-        a = call(self.admin_url, "GET", "/metrics", self.admin_key, timeout=30)
+        a = call(self.admin_url, "GET", "/metrics", self.metrics_key, timeout=30)
         return a.body.decode("utf-8", "replace") if a.status == 200 else None
 
     def resolve_models(self):
@@ -259,18 +263,21 @@ class Pack:
                               b"{}" if method == "POST" else None, timeout=30)
                 how += f" to {target.path}: {a.status or a.error}"
             self.rep.add("admin", f"{method} {route} no bypass", "PASS" if self.closed(a) else "FAIL", how)
+        if self.metrics_key:
+            a = call(self.admin_url, "GET", "/metrics", self.metrics_key, timeout=30)
+            good = a.status == 200 and b"devshard_" in a.body
+            self.rep.add("admin", "metrics with a key", "PASS" if good else "FAIL",
+                         f"{a.status}, devshard_ families {'present' if b'devshard_' in a.body else 'absent'}")
+        else:
+            self.rep.add("admin", "metrics with a key", "SKIP", "GATEWAY_METRICS_KEY or GATEWAY_ADMIN_KEY is not set")
         if not self.admin_key:
-            for check in ("admin state with the admin key", "metrics with the admin key", "unknown escrow"):
+            for check in ("admin state with the admin key", "unknown escrow"):
                 self.rep.add("admin", check, "SKIP", "GATEWAY_ADMIN_KEY is not set")
             return
         a = call(self.admin_url, "GET", "/v1/admin/state", self.admin_key, timeout=30)
         good = a.status == 200 and b"capacity" in a.body
         self.rep.add("admin", "admin state with the admin key", "PASS" if good else "FAIL",
                      f"{a.status}, capacity {'present' if b'capacity' in a.body else 'absent'}")
-        a = call(self.admin_url, "GET", "/metrics", self.admin_key, timeout=30)
-        good = a.status == 200 and b"devshard_" in a.body
-        self.rep.add("admin", "metrics with the admin key", "PASS" if good else "FAIL",
-                     f"{a.status}, devshard_ families {'present' if b'devshard_' in a.body else 'absent'}")
         a = call(self.admin_url, "GET", f"/devshard/{cases.UNKNOWN_ESCROW}/v1/state", self.admin_key, timeout=30)
         self.rep.add("admin", "unknown escrow", "PASS" if a.status == 404 else "FAIL", brief(a))
 
@@ -333,7 +340,7 @@ class Pack:
         after = metric_sum(self.metrics(), "devshard_http_requests_total", status="400")
         if before is None or after is None:
             self.rep.add("body-stall", "refusal in the response counter", "SKIP",
-                         "no admin key or no devshard_http_requests_total on /metrics")
+                         "no metrics key or no devshard_http_requests_total on /metrics")
         else:
             self.rep.add("body-stall", "refusal in the response counter", "PASS" if after > before else "FAIL",
                          f'status="400" {before:g} -> {after:g}')
@@ -357,7 +364,7 @@ class Pack:
         after = metric_sum(self.metrics(), "devshard_gateway_cache_hits_total")
         if before is None or after is None:
             self.rep.add("cache", "cache hit counter", "SKIP",
-                         "no admin key or no devshard_gateway_cache_hits_total on /metrics")
+                         "no metrics key or no devshard_gateway_cache_hits_total on /metrics")
         else:
             self.rep.add("cache", "cache hit counter", "PASS" if after - before >= 2 else "FAIL",
                          f"{before:g} -> {after:g}")
@@ -532,7 +539,8 @@ def unsafe_url(name, url):
 
 
 def run(env, groups, opts):
-    rep = Report([env.get(k, "").strip() for k in ("GATEWAY_CLIENT_KEY", "GATEWAY_ADMIN_KEY", "GATEWAY_BASELINE_CLIENT_KEY")])
+    rep = Report([env.get(k, "").strip() for k in
+                  ("GATEWAY_CLIENT_KEY", "GATEWAY_ADMIN_KEY", "GATEWAY_METRICS_KEY", "GATEWAY_BASELINE_CLIENT_KEY")])
     if not env.get("GATEWAY_URL", "").strip() or not env.get("GATEWAY_CLIENT_KEY", "").strip():
         for g in groups:
             rep.add(g, "all checks", "SKIP", "GATEWAY_URL or GATEWAY_CLIENT_KEY is not set: no gateway to check")

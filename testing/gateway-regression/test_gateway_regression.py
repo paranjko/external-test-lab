@@ -13,12 +13,13 @@ FAST = ["--stall", "2", "--same", "2", "--fresh", "3", "--parallel", "4", "--dro
         "--hard-repeats", "2", "--poc-window", "1", "--poc-interval", "0.2", "--chain-poll", "0.2"]
 
 
-def run(groups, faults=(), admin=True, extra=()):
+def run(groups, faults=(), admin=True, extra=(), extra_env=None):
     with Stub(CLIENT, ADMIN, faults=faults) as stub, tempfile.TemporaryDirectory() as tmp:
         env = {"GATEWAY_URL": stub.url, "GATEWAY_CLIENT_KEY": CLIENT,
                "GATEWAY_CHAIN_RPC": stub.url + "/chain-rpc", "GATEWAY_CHAIN_API": stub.url + "/chain-api"}
         if admin:
             env["GATEWAY_ADMIN_KEY"] = ADMIN
+        env.update(extra_env or {})
         report = os.path.join(tmp, "report.json")
         out = io.StringIO()
         argv = FAST + ["--report", report] + [a for g in groups for a in ("--group", g)] + list(extra)
@@ -64,8 +65,19 @@ class Healthy(unittest.TestCase):
         code, rows, _, _ = run(["admin", "body-stall", "cache"], admin=False)
         self.assertEqual(code, 0)
         skipped = {r["check"] for r in rows if r["verdict"] == "SKIP"}
-        self.assertEqual(skipped, {"admin state with the admin key", "metrics with the admin key", "unknown escrow",
+        self.assertEqual(skipped, {"admin state with the admin key", "metrics with a key", "unknown escrow",
                                    "refusal in the response counter", "cache hit counter"})
+
+    def test_metrics_key_without_admin_key(self):
+        _, rows, _, _ = run(["admin", "cache"], admin=False, extra_env={"GATEWAY_METRICS_KEY": ADMIN})
+        self.assertEqual(verdicts(rows, "admin")["metrics with a key"], "PASS")
+        self.assertEqual(verdicts(rows, "admin")["admin state with the admin key"], "SKIP")
+        self.assertEqual(verdicts(rows, "cache")["cache hit counter"], "PASS")
+
+    def test_reasoning_counts_as_an_answer(self):
+        code, rows, _, _ = run(["smoke"], faults=["reasoning_only"])
+        self.assertEqual(code, 0)
+        self.assertEqual(set(verdicts(rows, "smoke").values()), {"PASS"})
 
 
 class NoTarget(unittest.TestCase):

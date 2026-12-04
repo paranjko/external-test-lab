@@ -38,13 +38,14 @@ jobs:
           GATEWAY_ADMIN_URL: ${{ secrets.GATEWAY_REGRESSION_ADMIN_URL }}
           GATEWAY_CLIENT_KEY: ${{ secrets.GATEWAY_REGRESSION_CLIENT_KEY }}
           GATEWAY_ADMIN_KEY: ${{ secrets.GATEWAY_REGRESSION_ADMIN_KEY }}
+          GATEWAY_METRICS_KEY: ${{ secrets.GATEWAY_REGRESSION_METRICS_KEY }}
           GATEWAY_BASELINE_URL: ${{ secrets.GATEWAY_REGRESSION_BASELINE_URL }}
           GATEWAY_BASELINE_CLIENT_KEY: ${{ secrets.GATEWAY_REGRESSION_BASELINE_CLIENT_KEY }}
           GATEWAY_MODELS: ${{ vars.GATEWAY_REGRESSION_MODELS }}
           PACK_GROUPS: ${{ inputs.groups }}
         run: |
           set -euo pipefail
-          for v in "$GATEWAY_URL" "$GATEWAY_CLIENT_KEY" "$GATEWAY_ADMIN_KEY" "$GATEWAY_BASELINE_URL" "$GATEWAY_BASELINE_CLIENT_KEY"; do
+          for v in "$GATEWAY_URL" "$GATEWAY_CLIENT_KEY" "$GATEWAY_ADMIN_KEY" "$GATEWAY_METRICS_KEY" "$GATEWAY_BASELINE_URL" "$GATEWAY_BASELINE_CLIENT_KEY"; do
             [ -z "$v" ] || echo "::add-mask::$v"
           done
           args=()

@@ -9,7 +9,8 @@ import collections, http.server, json, posixpath, re, socket, threading, time, u
 import cases
 
 FAULTS = ("wrong_key_ok", "bad_json_500", "no_cache", "stall_poisons", "stall_waits", "admin_open",
-          "path_bypass", "drop_breaks", "poc_no_capacity", "empty_answers", "chat_down")
+          "path_bypass", "drop_breaks", "poc_no_capacity", "empty_answers", "chat_down",
+          "reasoning_only")
 BLOCK_S, EPOCH, POC_IN = 0.2, 100, 20
 MAX_BODY = 10 << 20
 FIELDS = {"model", "messages", "max_tokens", "stream", "temperature", "top_p", "stop"}
@@ -208,10 +209,11 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
         if cached:
             return self.send(200, cached, "text/event-stream" if stream else "application/json", close=stream)
         rid, created = "chatcmpl-" + uuid.uuid4().hex, int(time.time())
+        field = "reasoning" if "reasoning_only" in s.faults else "content"
         words = [] if "empty_answers" in s.faults else [f"w{i} " for i in range(min(int(doc.get("max_tokens", 16)), 20))]
         if not stream:
             data = json.dumps({"id": rid, "object": "chat.completion", "created": created, "model": doc["model"],
-                               "choices": [{"index": 0, "message": {"role": "assistant", "content": "".join(words)},
+                               "choices": [{"index": 0, "message": {"role": "assistant", "content": "", field: "".join(words)},
                                             "finish_reason": "stop"}]}).encode()
             with s.lock:
                 s.cache[body] = data
@@ -225,7 +227,7 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
         def event(delta, finish=None):
             return ("data: " + json.dumps({"id": rid, "object": "chat.completion.chunk", "created": created,
                     "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}) + "\n\n").encode()
-        out = [event({"role": "assistant"})] + [event({"content": w}) for w in words]
+        out = [event({"role": "assistant"})] + [event({field: w}) for w in words]
         out += [event({}, "stop"), b"data: [DONE]\n\n"]
         try:
             for chunk in out:
