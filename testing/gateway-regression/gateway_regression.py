@@ -428,8 +428,7 @@ class Pack:
             for prompt in prompts:
                 name = prompt.pop("id")
                 if prompt["model"] not in self.models:
-                    self.rep.add("hard-prompts", name, "SKIP", f"{prompt['model']} is not served by the build")
-                    continue
+                    prompt["model"] = self.models[0]
                 counts = {t: collections.Counter() for t, _, _ in targets}
                 for n in range(self.opts.hard_repeats):
                     body = json.loads(json.dumps(prompt))
@@ -440,7 +439,8 @@ class Pack:
                         counts[t][self.kind(fut.result(), prompt.get("stream"))] += 1
                 detail = "; ".join(f"{t}: " + ", ".join(f"{k} {c[k]}" for k in ("answered", "empty", "refused"))
                                    for t, c in counts.items())
-                self.rep.add("hard-prompts", name, "INFO", f"{self.opts.hard_repeats} each, sent at once: {detail}")
+                self.rep.add("hard-prompts", name, "INFO",
+                             f"{prompt['model']}, {self.opts.hard_repeats} each, sent at once: {detail}")
 
     def chain_value(self, url, route, *keys):
         for attempt in range(self.opts.chain_retries + 1):

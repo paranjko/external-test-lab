@@ -102,8 +102,7 @@ class NoTarget(unittest.TestCase):
 
 
 class Comparison(unittest.TestCase):
-    def run_hard(self, baseline_faults=(), baseline=True):
-        models = ("m/one", HARD_MODEL)
+    def run_hard(self, baseline_faults=(), baseline=True, models=("m/one", HARD_MODEL)):
         with Stub(CLIENT, ADMIN, models=models) as build, \
                 Stub(BASELINE, ADMIN, models=models, faults=baseline_faults) as base:
             env = {"GATEWAY_URL": build.url, "GATEWAY_CLIENT_KEY": CLIENT}
@@ -119,6 +118,12 @@ class Comparison(unittest.TestCase):
         self.assertEqual(out.count("INFO hard-prompts"), 2)
         self.assertIn("build: answered 2, empty 0, refused 0; baseline: answered 0, empty 2, refused 0", out)
         self.assertNotIn(BASELINE, out)
+
+    def test_prompt_moves_to_a_served_model(self):
+        code, out = self.run_hard(models=("m/one",))
+        self.assertEqual(code, 0)
+        self.assertEqual(out.count("INFO hard-prompts"), 2)
+        self.assertIn("m/one, 2 each", out)
 
     def test_skip_without_baseline(self):
         code, out = self.run_hard(baseline=False)
