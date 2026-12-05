@@ -20,6 +20,7 @@ jobs:
       testing: ${{ steps.paths.outputs.testing }}
       skills: ${{ steps.paths.outputs.skills }}
       workflows: ${{ steps.paths.outputs.workflows }}
+      ansible: ${{ steps.paths.outputs.ansible }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -48,6 +49,7 @@ jobs:
             echo "testing=$(has '^testing/|^\.github/workflows/ci(-testing)?\.yml$')"
             echo "skills=$(has '^skills/|^net-deployment-runbook/04-ops/site/trace/|^\.github/workflows/(ci|skills-ref)\.yml$')"
             echo "workflows=$(has '^\.github/workflows/')"
+            echo "ansible=$(has '^ops/ansible/|^\.github/workflows/ci\.yml$')"
           } | tee -a "$GITHUB_OUTPUT"
 
   testing:
@@ -72,9 +74,24 @@ jobs:
         with:
           args: -color
 
+  ansible:
+    needs: changes
+    if: needs.changes.outputs.ansible == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lint the playbooks
+        run: |
+          docker build -q --target lint -t devnet-ansible-lint ops/ansible
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$GITHUB_WORKSPACE:/repo:ro" -w /repo/ops/ansible \
+            devnet-ansible-lint ansible-lint --offline
+
   ci-ok:
     if: always()
-    needs: [changes, testing, skills, actionlint]
+    needs: [changes, testing, skills, actionlint, ansible]
     runs-on: ubuntu-latest
     steps:
       - env:
