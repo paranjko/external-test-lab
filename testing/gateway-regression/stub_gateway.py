@@ -11,8 +11,10 @@ import cases
 FAULTS = ("wrong_key_ok", "bad_json_500", "no_cache", "stall_poisons", "stall_waits", "admin_open",
           "path_bypass", "drop_breaks", "poc_no_capacity", "empty_answers", "chat_down",
           "reasoning_only", "chain_flaky",
-          "poc_refuses_second_model", "preserve_first_only")
+          "poc_refuses_second_model", "preserve_first_only", "poc_under_way")
 BLOCK_S, EPOCH, POC_IN = 0.2, 100, 20
+PHASE = {"poc_stage_duration": "60", "poc_validation_delay": "5", "poc_validation_duration": "40",
+         "set_new_validators_delay": "20"}
 MAX_BODY = 10 << 20
 FIELDS = {"model", "messages", "max_tokens", "stream", "temperature", "top_p", "stop"}
 ROLES = {"system", "user", "assistant", "tool"}
@@ -82,6 +84,15 @@ class Stub:
     def height(self):
         return self.h0 + int((time.time() - self.t0) / BLOCK_S)
 
+    def anchor(self):
+        return self.h0 if "poc_under_way" in self.faults else self.h0 + POC_IN
+
+    def kept(self):
+        return self.models[1:] if "poc_under_way" in self.faults else self.models
+
+    def off_inference(self, model):
+        return model not in self.kept() and self.height() < self.anchor() + sum(map(int, PHASE.values()))
+
     def poc_time(self):
         return self.t0 + POC_IN * BLOCK_S
 
@@ -94,11 +105,11 @@ class Stub:
         if path == "/chain-api/epoch_info":
             return {"latest_epoch": {"index": "7", "poc_start_block_height": str(self.h0 + POC_IN - EPOCH)}}
         if path == "/chain-api/preserved_nodes_snapshot":
-            kept = self.models[:1] if "preserve_first_only" in self.faults else self.models
-            return {"snapshot": {"episode_anchor_height": str(self.h0 + POC_IN), "model_preserved_nodes": [
+            kept = self.models[:1] if "preserve_first_only" in self.faults else self.kept()
+            return {"snapshot": {"episode_anchor_height": str(self.anchor()), "model_preserved_nodes": [
                 {"model_id": m, "participants": [{"participant_id": "p", "node_ids": ["n"]}]} for m in kept]}}
         if path == "/chain-api/params":
-            return {"params": {"epoch_params": {"epoch_length": str(EPOCH)}}}
+            return {"params": {"epoch_params": {"epoch_length": str(EPOCH), **PHASE}}}
         return None
 
     def metrics(self):
@@ -213,6 +224,8 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
         problem = invalid(doc, s.models)
         if problem:
             return self.error(400, problem)
+        if s.off_inference(doc["model"]):
+            return self.error(503, "no escrow capacity: all escrows are parked")
         if ("poc_refuses_second_model" in s.faults and doc["model"] == s.models[1]
                 and 0 <= time.time() - s.poc_time() < 1.5):
             return self.error(503, "no escrow capacity")

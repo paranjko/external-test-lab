@@ -9,7 +9,7 @@ Settings come only from the environment, so no key reaches the command line, the
   GATEWAY_METRICS_KEY optional; the bearer for /metrics, default GATEWAY_ADMIN_KEY
   GATEWAY_MODELS      optional, comma-separated; default: the models listed by /v1/models
   GATEWAY_BASELINE_URL, GATEWAY_BASELINE_CLIENT_KEY   the baseline build for hard-prompts
-  GATEWAY_CHAIN_RPC, GATEWAY_CHAIN_API                the chain for poc-start
+  GATEWAY_CHAIN_RPC, GATEWAY_CHAIN_API                the chain for poc-start and the PoC phase
 Usage: gateway_regression.py [--group NAME ...] [--report FILE] [--markdown FILE] [options, see --help]
 poc-start waits for the next PoC start and runs only when named. Exit 0 when no check is FAIL, 1 otherwise.
 Without GATEWAY_URL or GATEWAY_CLIENT_KEY every check is SKIP.
@@ -19,6 +19,7 @@ import argparse, collections, concurrent.futures, contextlib, http.client, json,
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cases  # noqa: E402
 
+PHASE = ("poc_stage_duration", "poc_validation_delay", "poc_validation_duration", "set_new_validators_delay")
 GROUPS = ("smoke", "keys", "bad-client", "admin", "body-stall", "cache", "stream-drop", "hard-prompts", "poc-start")
 DEFAULT_GROUPS = GROUPS[:-1]
 CHAT = "/v1/chat/completions"
@@ -470,6 +471,28 @@ class Pack:
     def height(self):
         return self.chain_value(self.chain_rpc, "/status", "result", "sync_info", "latest_block_height")
 
+    def skip_off_inference(self, groups):
+        """Leave out the models the chain took off inference for a PoC under way; False when none is left."""
+        if not self.chain_rpc.netloc or not self.chain_api.netloc:
+            return True
+        try:
+            anchor = self.chain_value(self.chain_api, "/preserved_nodes_snapshot", "snapshot", "episode_anchor_height")
+            phase = sum(self.chain_value(self.chain_api, "/params", "params", "epoch_params", k) for k in PHASE)
+            height = self.height()
+        except ChainError as e:
+            self.rep.add("setup", "PoC phase", "INFO", f"cannot read the chain: {e}; every model is checked")
+            return True
+        if not anchor <= height < anchor + phase:
+            return True
+        kept = self.preserved_models(anchor) or set()
+        off = [m for m in self.models if m not in kept]
+        for model in off:
+            for g in groups:
+                self.rep.add(g, f"{model}: all checks", "SKIP", f"block {height} is in the PoC that started at block "
+                             f"{anchor}, and the chain kept no node of this model on inference for it")
+        self.models = [m for m in self.models if m in kept]
+        return bool(self.models)
+
     def poc_start(self):
         o, check = self.opts, "no escrow capacity around the PoC start"
         if not self.chain_rpc.netloc or not self.chain_api.netloc:
@@ -580,8 +603,13 @@ def run(env, groups, opts):
         return rep
     if not pack.resolve_models():
         return rep
-    for g in groups:
-        getattr(pack, g.replace("-", "_"))()
+    models, rest = pack.models, [g for g in groups if g != "poc-start"]
+    if rest and pack.skip_off_inference(rest):
+        for g in rest:
+            getattr(pack, g.replace("-", "_"))()
+    if "poc-start" in groups:
+        pack.models = models
+        pack.poc_start()
     return rep
 
 
