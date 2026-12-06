@@ -226,6 +226,32 @@ class Faults(unittest.TestCase):
         self.assertIn("kept no node of this model", detail)
         self.assertEqual(code, 0)
 
+    def test_models_off_inference_skipped_during_poc(self):
+        groups = ["smoke", "keys", "admin", "cache", "stream-drop"]
+        code, rows, _, _ = run(groups, faults=["poc_under_way"])
+        skipped = {(r["group"], r["check"]) for r in rows if r["verdict"] == "SKIP"}
+        self.assertEqual(skipped, {(g, "m/one: all checks") for g in groups})
+        self.assertEqual(verdicts(rows, "smoke"), {"m/one: all checks": "SKIP", "m/two non-stream": "PASS",
+                                                   "m/two stream": "PASS"})
+        self.assertEqual(code, 0)
+
+    def test_poc_phase_includes_the_exchange(self):
+        code, rows, _, _ = run(["smoke"], faults=["poc_under_way", "poc_tail"])
+        self.assertEqual(verdicts(rows, "smoke")["m/one: all checks"], "SKIP")
+        self.assertEqual(code, 0)
+
+    def test_unknown_snapshot_checks_every_model(self):
+        code, rows, _, _ = run(["smoke"], faults=["poc_under_way", "snapshot_flaky"])
+        self.assertIn("are unknown", next(r["detail"] for r in rows if r["check"] == "PoC phase"))
+        self.assertEqual(verdicts(rows, "smoke")["m/one non-stream"], "FAIL")
+        self.assertEqual(code, 1)
+
+    def test_models_off_inference_fail_without_the_chain(self):
+        code, rows, _, _ = run(["smoke", "cache"], faults=["poc_under_way"],
+                               extra_env={"GATEWAY_CHAIN_RPC": "", "GATEWAY_CHAIN_API": ""})
+        self.assertEqual(verdicts(rows, "smoke")["m/one non-stream"], "FAIL")
+        self.assertEqual(code, 1)
+
     def test_drop_breaks_later_requests(self):
         self.assert_fail(["stream-drop"], "drop_breaks", "stream-drop", "client drops mid-stream")
 

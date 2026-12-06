@@ -14,7 +14,7 @@ Smoke (step 2) and regression (step 4) checks of the [gateway methodology](../me
 | `hard-prompts` | the two prompts of `hard-prompts.jsonl`, 50 times each, sent at once to the build and the baseline build | no verdict: answered, empty and refused counts of both builds (`INFO`); a prompt whose model the build does not serve goes to its first model |
 | `poc-start` | a request to every model every 3 s, from 30 s before to 30 s after the next PoC start, read from the chain | per model: 0 `no escrow capacity` answers and a `200` after the start, counts before and after it; `SKIP` for a model the chain kept no node of on inference for that PoC (`preserved_nodes_snapshot`) |
 
-A check the client cannot see, such as a log line, is not part of the pack. `poc-start` waits up to 3 h and runs only with `--group poc-start`. The prompts of `hard-prompts.jsonl` are two load dataset rows that drew empty answers through the gateway, with names, brand and links replaced.
+While a PoC is under way, from its start to the end of `set_new_validators_delay` by the chain parameters, a model the chain kept no node of on inference gets `SKIP` in every group but `poc-start`, and the other groups use the models it kept; this needs `GATEWAY_CHAIN_RPC` and `GATEWAY_CHAIN_API`. A check the client cannot see, such as a log line, is not part of the pack. `poc-start` waits up to 3 h and runs only with `--group poc-start`. The prompts of `hard-prompts.jsonl` are two load dataset rows that drew empty answers through the gateway, with names, brand and links replaced.
 
 ## Run
 
@@ -44,7 +44,7 @@ A run with a `FAIL` posts the failed checks and the run link to Telegram.
 | `GATEWAY_REGRESSION_BASELINE_URL`, `GATEWAY_REGRESSION_BASELINE_CLIENT_KEY` | secret, optional | `hard-prompts` |
 | `GATEWAY_REGRESSION_TELEGRAM_TOKEN`, `GATEWAY_REGRESSION_TELEGRAM_CHAT_ID`, `GATEWAY_REGRESSION_TELEGRAM_THREAD_ID` | secret, optional | the alert |
 | `GATEWAY_REGRESSION_MODELS` | variable, optional | the models to check |
-| `GATEWAY_REGRESSION_CHAIN_RPC`, `GATEWAY_REGRESSION_CHAIN_API` | variable | `poc-start` |
+| `GATEWAY_REGRESSION_CHAIN_RPC`, `GATEWAY_REGRESSION_CHAIN_API` | variable | `poc-start`, the PoC phase in every run |
 
 ## Self-test
 

@@ -43,6 +43,8 @@ jobs:
           GATEWAY_BASELINE_URL: ${{ secrets.GATEWAY_REGRESSION_BASELINE_URL }}
           GATEWAY_BASELINE_CLIENT_KEY: ${{ secrets.GATEWAY_REGRESSION_BASELINE_CLIENT_KEY }}
           GATEWAY_MODELS: ${{ vars.GATEWAY_REGRESSION_MODELS }}
+          GATEWAY_CHAIN_RPC: ${{ vars.GATEWAY_REGRESSION_CHAIN_RPC }}
+          GATEWAY_CHAIN_API: ${{ vars.GATEWAY_REGRESSION_CHAIN_API }}
           PACK_GROUPS: ${{ github.event.schedule == '17 * * * *' && 'smoke keys admin cache stream-drop' || inputs.groups }}
         run: |
           set -euo pipefail
