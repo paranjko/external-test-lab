@@ -235,6 +235,17 @@ class Faults(unittest.TestCase):
                                                    "m/two stream": "PASS"})
         self.assertEqual(code, 0)
 
+    def test_poc_phase_includes_the_exchange(self):
+        code, rows, _, _ = run(["smoke"], faults=["poc_under_way", "poc_tail"])
+        self.assertEqual(verdicts(rows, "smoke")["m/one: all checks"], "SKIP")
+        self.assertEqual(code, 0)
+
+    def test_unknown_snapshot_checks_every_model(self):
+        code, rows, _, _ = run(["smoke"], faults=["poc_under_way", "snapshot_flaky"])
+        self.assertIn("are unknown", next(r["detail"] for r in rows if r["check"] == "PoC phase"))
+        self.assertEqual(verdicts(rows, "smoke")["m/one non-stream"], "FAIL")
+        self.assertEqual(code, 1)
+
     def test_models_off_inference_fail_without_the_chain(self):
         code, rows, _, _ = run(["smoke", "cache"], faults=["poc_under_way"],
                                extra_env={"GATEWAY_CHAIN_RPC": "", "GATEWAY_CHAIN_API": ""})

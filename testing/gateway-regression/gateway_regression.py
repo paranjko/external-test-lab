@@ -19,7 +19,8 @@ import argparse, collections, concurrent.futures, contextlib, http.client, json,
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cases  # noqa: E402
 
-PHASE = ("poc_stage_duration", "poc_validation_delay", "poc_validation_duration", "set_new_validators_delay")
+PHASE = ("poc_stage_duration", "poc_exchange_duration", "poc_validation_delay", "poc_validation_duration",
+         "set_new_validators_delay")
 GROUPS = ("smoke", "keys", "bad-client", "admin", "body-stall", "cache", "stream-drop", "hard-prompts", "poc-start")
 DEFAULT_GROUPS = GROUPS[:-1]
 CHAT = "/v1/chat/completions"
@@ -477,14 +478,18 @@ class Pack:
             return True
         try:
             anchor = self.chain_value(self.chain_api, "/preserved_nodes_snapshot", "snapshot", "episode_anchor_height")
-            phase = sum(self.chain_value(self.chain_api, "/params", "params", "epoch_params", k) for k in PHASE)
+            phase = sum(self.chain_value(self.chain_api, "/params", "params", "epoch_params", k) for k in PHASE) + 1
             height = self.height()
         except ChainError as e:
             self.rep.add("setup", "PoC phase", "INFO", f"cannot read the chain: {e}; every model is checked")
             return True
         if not anchor <= height < anchor + phase:
             return True
-        kept = self.preserved_models(anchor) or set()
+        kept = self.preserved_models(anchor)
+        if kept is None:
+            self.rep.add("setup", "PoC phase", "INFO", f"block {height} is in the PoC that started at block {anchor}, "
+                         "but the nodes the chain kept on inference are unknown; every model is checked")
+            return True
         off = [m for m in self.models if m not in kept]
         for model in off:
             for g in groups:

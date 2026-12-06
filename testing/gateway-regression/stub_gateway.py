@@ -11,10 +11,11 @@ import cases
 FAULTS = ("wrong_key_ok", "bad_json_500", "no_cache", "stall_poisons", "stall_waits", "admin_open",
           "path_bypass", "drop_breaks", "poc_no_capacity", "empty_answers", "chat_down",
           "reasoning_only", "chain_flaky",
-          "poc_refuses_second_model", "preserve_first_only", "poc_under_way")
+          "poc_refuses_second_model", "preserve_first_only", "poc_under_way", "poc_tail", "snapshot_flaky")
 BLOCK_S, EPOCH, POC_IN = 0.2, 100, 20
-PHASE = {"poc_stage_duration": "60", "poc_validation_delay": "5", "poc_validation_duration": "40",
-         "set_new_validators_delay": "20"}
+PHASE = {"poc_stage_duration": "60", "poc_exchange_duration": "60", "poc_validation_delay": "5",
+         "poc_validation_duration": "40", "set_new_validators_delay": "20"}
+TAIL = 130
 MAX_BODY = 10 << 20
 FIELDS = {"model", "messages", "max_tokens", "stream", "temperature", "top_p", "stop"}
 ROLES = {"system", "user", "assistant", "tool"}
@@ -85,13 +86,15 @@ class Stub:
         return self.h0 + int((time.time() - self.t0) / BLOCK_S)
 
     def anchor(self):
-        return self.h0 if "poc_under_way" in self.faults else self.h0 + POC_IN
+        if "poc_under_way" not in self.faults:
+            return self.h0 + POC_IN
+        return self.h0 - TAIL if "poc_tail" in self.faults else self.h0
 
     def kept(self):
         return self.models[1:] if "poc_under_way" in self.faults else self.models
 
     def off_inference(self, model):
-        return model not in self.kept() and self.height() < self.anchor() + sum(map(int, PHASE.values()))
+        return model not in self.kept() and self.height() <= self.anchor() + sum(map(int, PHASE.values()))
 
     def poc_time(self):
         return self.t0 + POC_IN * BLOCK_S
@@ -105,6 +108,9 @@ class Stub:
         if path == "/chain-api/epoch_info":
             return {"latest_epoch": {"index": "7", "poc_start_block_height": str(self.h0 + POC_IN - EPOCH)}}
         if path == "/chain-api/preserved_nodes_snapshot":
+            self.counts["snapshot_reads"] += 1
+            if "snapshot_flaky" in self.faults and self.counts["snapshot_reads"] % 2 == 0:
+                return {}
             kept = self.models[:1] if "preserve_first_only" in self.faults else self.kept()
             return {"snapshot": {"episode_anchor_height": str(self.anchor()), "model_preserved_nodes": [
                 {"model_id": m, "participants": [{"participant_id": "p", "node_ids": ["n"]}]} for m in kept]}}
