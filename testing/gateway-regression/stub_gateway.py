@@ -50,6 +50,11 @@ def invalid(doc, models):
     return ""
 
 
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 128
+
+
 class Stub:
     def __init__(self, client_key, admin_key, models=("m/one", "m/two"), body_timeout=0.5, faults=()):
         assert set(faults) <= set(FAULTS), faults
@@ -63,8 +68,7 @@ class Stub:
         class Handler(StubHandler):
             pass
         Handler.stub = stub
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.server.daemon_threads = True
+        self.server = Server(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
 
     def __enter__(self):
