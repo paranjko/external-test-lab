@@ -10,7 +10,8 @@ import cases
 
 FAULTS = ("wrong_key_ok", "bad_json_500", "no_cache", "stall_poisons", "stall_waits", "admin_open",
           "path_bypass", "drop_breaks", "poc_no_capacity", "empty_answers", "chat_down",
-          "reasoning_only", "chain_flaky")
+          "reasoning_only", "chain_flaky",
+          "poc_refuses_second_model", "preserve_first_only")
 BLOCK_S, EPOCH, POC_IN = 0.2, 100, 20
 MAX_BODY = 10 << 20
 FIELDS = {"model", "messages", "max_tokens", "stream", "temperature", "top_p", "stop"}
@@ -49,6 +50,11 @@ def invalid(doc, models):
     return ""
 
 
+class Server(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 128
+
+
 class Stub:
     def __init__(self, client_key, admin_key, models=("m/one", "m/two"), body_timeout=0.5, faults=()):
         assert set(faults) <= set(FAULTS), faults
@@ -62,8 +68,7 @@ class Stub:
         class Handler(StubHandler):
             pass
         Handler.stub = stub
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        self.server.daemon_threads = True
+        self.server = Server(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
 
     def __enter__(self):
@@ -88,6 +93,10 @@ class Stub:
             return {"result": {"sync_info": {"latest_block_height": str(self.height())}}}
         if path == "/chain-api/epoch_info":
             return {"latest_epoch": {"index": "7", "poc_start_block_height": str(self.h0 + POC_IN - EPOCH)}}
+        if path == "/chain-api/preserved_nodes_snapshot":
+            kept = self.models[:1] if "preserve_first_only" in self.faults else self.models
+            return {"snapshot": {"episode_anchor_height": str(self.h0 + POC_IN), "model_preserved_nodes": [
+                {"model_id": m, "participants": [{"participant_id": "p", "node_ids": ["n"]}]} for m in kept]}}
         if path == "/chain-api/params":
             return {"params": {"epoch_params": {"epoch_length": str(EPOCH)}}}
         return None
@@ -204,6 +213,9 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
         problem = invalid(doc, s.models)
         if problem:
             return self.error(400, problem)
+        if ("poc_refuses_second_model" in s.faults and doc["model"] == s.models[1]
+                and 0 <= time.time() - s.poc_time() < 1.5):
+            return self.error(503, "no escrow capacity")
         with s.lock:
             cached = None if "no_cache" in s.faults else s.cache.get(body)
             if cached:

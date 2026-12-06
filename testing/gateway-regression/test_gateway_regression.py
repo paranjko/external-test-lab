@@ -13,8 +13,8 @@ FAST = ["--stall", "2", "--same", "2", "--fresh", "3", "--parallel", "4", "--dro
         "--hard-repeats", "2", "--poc-window", "1", "--poc-interval", "0.2", "--chain-poll", "0.2"]
 
 
-def run(groups, faults=(), admin=True, extra=(), extra_env=None):
-    with Stub(CLIENT, ADMIN, faults=faults) as stub, tempfile.TemporaryDirectory() as tmp:
+def run(groups, faults=(), admin=True, extra=(), extra_env=None, models=("m/one", "m/two")):
+    with Stub(CLIENT, ADMIN, models=models, faults=faults) as stub, tempfile.TemporaryDirectory() as tmp:
         env = {"GATEWAY_URL": stub.url, "GATEWAY_CLIENT_KEY": CLIENT,
                "GATEWAY_CHAIN_RPC": stub.url + "/chain-rpc", "GATEWAY_CHAIN_API": stub.url + "/chain-api"}
         if admin:
@@ -195,10 +195,36 @@ class Faults(unittest.TestCase):
         self.assert_fail(["admin"], "path_bypass", "admin", "GET /v1/admin/../admin/state no bypass")
 
     def test_capacity_refusals_at_poc_start(self):
-        self.assert_fail(["poc-start"], "poc_no_capacity", "poc-start", "no escrow capacity around the PoC start")
+        self.assert_fail(["poc-start"], "poc_no_capacity", "poc-start", "m/one: no escrow capacity around the PoC start")
 
     def test_unreachable_gateway_at_poc_start(self):
-        self.assert_fail(["poc-start"], "chat_down", "poc-start", "no escrow capacity around the PoC start")
+        self.assert_fail(["poc-start"], "chat_down", "poc-start", "m/two: no escrow capacity around the PoC start")
+
+    def test_one_model_refused_after_the_poc_start(self):
+        code, rows, _, _ = run(["poc-start"], faults=["poc_refuses_second_model"])
+        got = verdicts(rows, "poc-start")
+        self.assertEqual(got, {"m/one: no escrow capacity around the PoC start": "PASS",
+                               "m/two: no escrow capacity around the PoC start": "FAIL"})
+        detail = next(r["detail"] for r in rows if r["check"].startswith("m/two"))
+        self.assertRegex(detail, r"before 200:\d+( 503:\d+)?; after (200:\d+ )?503:\d+")
+        self.assertEqual(code, 1)
+
+    def test_poc_start_samples_every_model_on_both_sides(self):
+        models = [f"m/{i}" for i in range(12)]
+        code, rows, _, _ = run(["poc-start"], models=models)
+        self.assertEqual(set(verdicts(rows, "poc-start").values()), {"PASS"})
+        for r in rows:
+            self.assertRegex(r["detail"], r"before 200:\d+; after 200:\d+")
+        self.assertEqual((len(rows), code), (12, 0))
+
+    def test_model_without_preserved_nodes_is_skipped(self):
+        code, rows, _, _ = run(["poc-start"], faults=["poc_refuses_second_model", "preserve_first_only"])
+        got = verdicts(rows, "poc-start")
+        self.assertEqual(got, {"m/one: no escrow capacity around the PoC start": "PASS",
+                               "m/two: no escrow capacity around the PoC start": "SKIP"})
+        detail = next(r["detail"] for r in rows if r["check"].startswith("m/two"))
+        self.assertIn("kept no node of this model", detail)
+        self.assertEqual(code, 0)
 
     def test_drop_breaks_later_requests(self):
         self.assert_fail(["stream-drop"], "drop_breaks", "stream-drop", "client drops mid-stream")

@@ -12,7 +12,7 @@ Smoke (step 2) and regression (step 4) checks of the [gateway methodology](../me
 | `cache` | the same request twice, with and without streaming | the repeat returns the first answer's id; with the admin key, `devshard_gateway_cache_hits_total` grows by 2 |
 | `stream-drop` | the client closes a stream after the first content | the next request gets `200` |
 | `hard-prompts` | the two prompts of `hard-prompts.jsonl`, 50 times each, sent at once to the build and the baseline build | no verdict: answered, empty and refused counts of both builds (`INFO`); a prompt whose model the build does not serve goes to its first model |
-| `poc-start` | a request every 3 s from 30 s before to 30 s after the next PoC start, read from the chain | 0 `no escrow capacity` answers |
+| `poc-start` | a request to every model every 3 s, from 30 s before to 30 s after the next PoC start, read from the chain | per model: 0 `no escrow capacity` answers and a `200` after the start, counts before and after it; `SKIP` for a model the chain kept no node of on inference for that PoC (`preserved_nodes_snapshot`) |
 
 A check the client cannot see, such as a log line, is not part of the pack. `poc-start` waits up to 3 h and runs only with `--group poc-start`. The prompts of `hard-prompts.jsonl` are two load dataset rows that drew empty answers through the gateway, with names, brand and links replaced.
 

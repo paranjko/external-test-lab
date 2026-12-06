@@ -174,8 +174,8 @@ class Pack:
     def chat(self, body, key=None, timeout=120, rid=None):
         return call(self.url, "POST", CHAT, self.key if key is None else key, body, timeout=timeout, rid=rid)
 
-    def ok_request(self, tag):
-        return self.chat(chat_body(self.models[0], f"Reply with the word OK. [{self.run} {tag}]"))
+    def ok_request(self, tag, model=None):
+        return self.chat(chat_body(model or self.models[0], f"Reply with the word OK. [{self.run} {tag}]"))
 
     def metrics(self):
         if not self.metrics_key:
@@ -455,6 +455,18 @@ class Pack:
                     raise ChainError(f"{route}: {brief(a)[:80]} after {attempt + 1} tries")
                 time.sleep(self.opts.chain_poll)
 
+    def preserved_models(self, anchor):
+        """Models the chain kept on inference for the PoC that starts at anchor, or None when unknown."""
+        a = call(self.chain_api, "GET", "/preserved_nodes_snapshot", timeout=30)
+        try:
+            snap = json.loads(a.body)["snapshot"]
+            if int(snap["episode_anchor_height"]) != anchor:
+                return None
+            return {m["model_id"] for m in snap.get("model_preserved_nodes") or []
+                    if any(p.get("node_ids") for p in m.get("participants") or [])}
+        except (ValueError, KeyError, TypeError):
+            return None
+
     def height(self):
         return self.chain_value(self.chain_rpc, "/status", "result", "sync_info", "latest_block_height")
 
@@ -462,6 +474,7 @@ class Pack:
         o, check = self.opts, "no escrow capacity around the PoC start"
         if not self.chain_rpc.netloc or not self.chain_api.netloc:
             return self.rep.add("poc-start", check, "SKIP", "GATEWAY_CHAIN_RPC or GATEWAY_CHAIN_API is not set")
+        models = self.models
         try:
             target = (self.chain_value(self.chain_api, "/epoch_info", "latest_epoch", "poc_start_block_height")
                       + self.chain_value(self.chain_api, "/params", "params", "epoch_params", "epoch_length"))
@@ -479,22 +492,34 @@ class Pack:
             with concurrent.futures.ThreadPoolExecutor(64) as pool:
                 while seen is None or time.time() - seen < o.poc_window:
                     tick = time.time()
-                    sent.append((tick, pool.submit(self.ok_request, f"poc-{len(sent)}")))
+                    sent += [(tick, m, pool.submit(self.ok_request, f"poc-{len(sent)}-{m}", m)) for m in models]
                     if seen is None and self.height() >= target:
                         seen = time.time()
                     if seen is None and time.time() - started > 10 * o.poc_window:
                         return self.rep.add("poc-start", check, "FAIL", f"the chain did not reach block {target}")
                     time.sleep(max(0.0, o.poc_interval - (time.time() - tick)))
-            answers = [a.result() for t, a in sent if abs(t - seen) <= o.poc_window]
+            answers = [(t < seen, m, a.result()) for t, m, a in sent if abs(t - seen) <= o.poc_window]
         except ChainError as e:
             return self.rep.add("poc-start", check, "FAIL", f"cannot read the chain: {e}")
-        capacity = [a for a in answers if b"no escrow capacity" in a.body.lower()]
-        statuses = " ".join(f"{s}:{c}" for s, c in sorted(collections.Counter(a.status for a in answers).items()))
-        served = sum(a.status == 200 for a in answers)
-        self.rep.add("poc-start", check, "PASS" if served and not capacity else "FAIL",
-                     f"block {target} at {time.strftime('%H:%M:%S', time.gmtime(seen))} UTC; "
-                     f"{len(answers)} requests within {o.poc_window:g} s of it: {statuses}; no escrow capacity: {len(capacity)}"
-                     + ("" if served else "; no request got 200, so the window shows nothing"))
+        at = time.strftime("%H:%M:%S", time.gmtime(seen))
+        preserved = self.preserved_models(target)
+        for model in models:
+            parts, refused, served = [], 0, 0
+            for before, label in ((True, "before"), (False, "after")):
+                got = [a for b, m, a in answers if m == model and b == before]
+                refused += sum(b"no escrow capacity" in a.body.lower() for a in got)
+                served = sum(a.status == 200 for a in got)
+                statuses = " ".join(f"{s}:{c}" for s, c in sorted(collections.Counter(a.status for a in got).items()))
+                parts.append(f"{label} {statuses or 'none'}")
+            detail = (f"block {target} at {at} UTC, {o.poc_window:g} s each side: {'; '.join(parts)}; "
+                      f"no escrow capacity: {refused}")
+            if preserved is not None and model not in preserved:
+                verdict, detail = "SKIP", detail + "; the chain kept no node of this model on inference for this PoC"
+            else:
+                verdict = "PASS" if served and not refused else "FAIL"
+                detail += ("" if served else "; no request got 200 after the start")
+                detail += "" if preserved else "; preserved nodes unknown"
+            self.rep.add("poc-start", f"{model}: {check}", verdict, detail)
 
 
 class Prefixed:
@@ -582,7 +607,8 @@ def main(argv=None, env=None):
     ap.add_argument("--drop-wait", type=float, default=2, help="seconds between the drop and the next request")
     ap.add_argument("--hard-repeats", type=int, default=50, help="sends of each hard prompt to each build")
     ap.add_argument("--poc-window", type=float, default=30, help="seconds before and after the PoC start")
-    ap.add_argument("--poc-interval", type=float, default=3, help="seconds between requests around the PoC start")
+    ap.add_argument("--poc-interval", type=float, default=3,
+                    help="seconds between rounds of requests, one to each model, around the PoC start")
     ap.add_argument("--poc-wait-max", type=float, default=10800, help="longest wait for the next PoC start, s")
     ap.add_argument("--chain-poll", type=float, default=3, help="seconds between chain height reads")
     ap.add_argument("--chain-retries", type=int, default=10, help="failed chain reads in a row before FAIL")
