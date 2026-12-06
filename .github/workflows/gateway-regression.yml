@@ -62,7 +62,13 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.GATEWAY_REGRESSION_TELEGRAM_CHAT_ID }}
           TELEGRAM_THREAD_ID: ${{ secrets.GATEWAY_REGRESSION_TELEGRAM_THREAD_ID }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: python3 -I testing/gateway-regression/alert.py gateway-regression.json "$RUN_URL" "gateway regression"
+          RUN_EVENT: ${{ github.event_name }}
+          RUN_SCHEDULE: ${{ github.event.schedule }}
+          GATEWAY_LABEL: ${{ vars.GATEWAY_REGRESSION_LABEL }}
+          GATEWAY_URL: ${{ secrets.GATEWAY_REGRESSION_URL }}
+          GATEWAY_ADMIN_URL: ${{ secrets.GATEWAY_REGRESSION_ADMIN_URL }}
+          GATEWAY_BASELINE_URL: ${{ secrets.GATEWAY_REGRESSION_BASELINE_URL }}
+        run: python3 -I testing/gateway-regression/alert.py gateway-regression.json "$RUN_URL"
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -102,7 +108,11 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.GATEWAY_REGRESSION_TELEGRAM_CHAT_ID }}
           TELEGRAM_THREAD_ID: ${{ secrets.GATEWAY_REGRESSION_TELEGRAM_THREAD_ID }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: python3 -I testing/gateway-regression/alert.py poc-start.json "$RUN_URL" "gateway PoC start"
+          RUN_EVENT: ${{ github.event_name }}
+          RUN_SCHEDULE: ${{ github.event.schedule }}
+          GATEWAY_LABEL: ${{ vars.GATEWAY_REGRESSION_LABEL }}
+          GATEWAY_URL: ${{ secrets.GATEWAY_REGRESSION_URL }}
+        run: python3 -I testing/gateway-regression/alert.py poc-start.json "$RUN_URL" "старт PoC"
       - if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

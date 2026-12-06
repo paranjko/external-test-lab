@@ -43,6 +43,7 @@ A run with a `FAIL` posts the failed checks and the run link to Telegram.
 | `GATEWAY_REGRESSION_METRICS_KEY` | secret, optional | `/metrics` and the counters, if it has its own key |
 | `GATEWAY_REGRESSION_BASELINE_URL`, `GATEWAY_REGRESSION_BASELINE_CLIENT_KEY` | secret, optional | `hard-prompts` |
 | `GATEWAY_REGRESSION_TELEGRAM_TOKEN`, `GATEWAY_REGRESSION_TELEGRAM_CHAT_ID`, `GATEWAY_REGRESSION_TELEGRAM_THREAD_ID` | secret, optional | the alert |
+| `GATEWAY_REGRESSION_LABEL` | variable, optional | the stand and build named in the alert, such as `node0 · 6.0.3` |
 | `GATEWAY_REGRESSION_MODELS` | variable, optional | the models to check |
 | `GATEWAY_REGRESSION_CHAIN_RPC`, `GATEWAY_REGRESSION_CHAIN_API` | variable | `poc-start`, the PoC phase in every run |
 
@@ -52,4 +53,4 @@ A run with a `FAIL` posts the failed checks and the run link to Telegram.
 python3 -m unittest discover -s testing/gateway-regression -p 'test_*.py'
 ```
 
-`stub_gateway.py` answers on 127.0.0.1 as the gateway does. Each check passes against it and fails against a stub with the matching fault: a wrong key accepted, a `500` for broken JSON, no cache, a stall that breaks later requests or is not refused, open admin routes, a path bypass, a drop that breaks later requests, `no escrow capacity` at the PoC start. `test_alert.py` sends the alert to a local receiver.
+`stub_gateway.py` answers on 127.0.0.1 as the gateway does. Each check passes against it and fails against a stub with the matching fault: a wrong key accepted, a `500` for broken JSON, no cache, a stall that breaks later requests or is not refused, open admin routes, a path bypass, a drop that breaks later requests, `no escrow capacity` at the PoC start. `test_alert.py` sends the alert to a local receiver. The alert is in Russian, for the team topic: the stand, the kind of run and its time, then each failed check in plain words with the gateway's reason and a count, then the run link; the gateway addresses never reach it.
