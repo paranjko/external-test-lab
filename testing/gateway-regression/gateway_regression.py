@@ -492,8 +492,7 @@ class Pack:
             with concurrent.futures.ThreadPoolExecutor(64) as pool:
                 while seen is None or time.time() - seen < o.poc_window:
                     tick = time.time()
-                    model = models[len(sent) % len(models)]
-                    sent.append((tick, model, pool.submit(self.ok_request, f"poc-{len(sent)}", model)))
+                    sent += [(tick, m, pool.submit(self.ok_request, f"poc-{len(sent)}-{m}", m)) for m in models]
                     if seen is None and self.height() >= target:
                         seen = time.time()
                     if seen is None and time.time() - started > 10 * o.poc_window:
@@ -509,7 +508,7 @@ class Pack:
             for before, label in ((True, "before"), (False, "after")):
                 got = [a for b, m, a in answers if m == model and b == before]
                 refused += sum(b"no escrow capacity" in a.body.lower() for a in got)
-                served += sum(a.status == 200 for a in got)
+                served = sum(a.status == 200 for a in got)
                 statuses = " ".join(f"{s}:{c}" for s, c in sorted(collections.Counter(a.status for a in got).items()))
                 parts.append(f"{label} {statuses or 'none'}")
             detail = (f"block {target} at {at} UTC, {o.poc_window:g} s each side: {'; '.join(parts)}; "
@@ -518,7 +517,8 @@ class Pack:
                 verdict, detail = "SKIP", detail + "; the chain kept no node of this model on inference for this PoC"
             else:
                 verdict = "PASS" if served and not refused else "FAIL"
-                detail += ("" if served else "; no request got 200") + ("" if preserved else "; preserved nodes unknown")
+                detail += ("" if served else "; no request got 200 after the start")
+                detail += "" if preserved else "; preserved nodes unknown"
             self.rep.add("poc-start", f"{model}: {check}", verdict, detail)
 
 
@@ -607,7 +607,8 @@ def main(argv=None, env=None):
     ap.add_argument("--drop-wait", type=float, default=2, help="seconds between the drop and the next request")
     ap.add_argument("--hard-repeats", type=int, default=50, help="sends of each hard prompt to each build")
     ap.add_argument("--poc-window", type=float, default=30, help="seconds before and after the PoC start")
-    ap.add_argument("--poc-interval", type=float, default=3, help="seconds between requests around the PoC start")
+    ap.add_argument("--poc-interval", type=float, default=3,
+                    help="seconds between rounds of requests, one to each model, around the PoC start")
     ap.add_argument("--poc-wait-max", type=float, default=10800, help="longest wait for the next PoC start, s")
     ap.add_argument("--chain-poll", type=float, default=3, help="seconds between chain height reads")
     ap.add_argument("--chain-retries", type=int, default=10, help="failed chain reads in a row before FAIL")
