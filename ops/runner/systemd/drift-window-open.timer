@@ -1,0 +1,9 @@
+[Unit]
+Description=Open the drift check window
+
+[Timer]
+OnCalendar=*-*-* 02:00:00 UTC
+Unit=drift-window@open.service
+
+[Install]
+WantedBy=timers.target

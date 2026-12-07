@@ -1,0 +1,39 @@
+- name: Let the drift runner on node15 read the hosts as root
+  hosts: all
+  become: true
+  vars:
+    drift_gate: /usr/local/sbin/drift-ssh-gate
+  tasks:
+    - name: The key and the address of node15 are given
+      ansible.builtin.assert:
+        that:
+          - drift_key is match('ssh-ed25519 [A-Za-z0-9+/]+=*$')
+          - drift_from is match('\d+\.\d+\.\d+\.\d+$')
+        quiet: true
+
+    - name: Command gate
+      ansible.builtin.copy:
+        src: drift-ssh-gate
+        dest: "{{ drift_gate }}"
+        mode: "0755"
+
+    - name: SSH logs the key of every login
+      ansible.builtin.copy:
+        content: "LogLevel VERBOSE\n"
+        dest: /etc/ssh/sshd_config.d/20-drift.conf
+        mode: "0644"
+      notify: Reload SSH
+
+    - name: Drift key for root, from node15 only, through the gate
+      ansible.builtin.lineinfile:
+        path: /root/.ssh/authorized_keys
+        regexp: " drift-check@node15$"
+        line: 'restrict,from="{{ drift_from }}/32",command="{{ drift_gate }}" {{ drift_key }} drift-check@node15'
+        create: true
+        mode: "0600"
+
+  handlers:
+    - name: Reload SSH
+      ansible.builtin.service:
+        name: ssh
+        state: reloaded
