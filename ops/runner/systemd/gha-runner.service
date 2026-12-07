@@ -1,0 +1,31 @@
+[Unit]
+Description=GitHub Actions runner for the nightly drift check
+After=network-online.target drift-agent.service
+Wants=network-online.target drift-agent.service
+
+[Service]
+User=gha-runner
+WorkingDirectory=/opt/gha-runner
+ExecStartPre=+/etc/drift/hooks/reset.sh
+ExecStart=/opt/gha-runner/run.sh
+Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=/etc/drift/hooks/job-started.sh
+Environment=ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/etc/drift/hooks/job-completed.sh
+Environment=SSH_AUTH_SOCK=/run/drift-agent/sock
+Environment=HOME=/home/gha-runner
+KillMode=control-group
+Restart=always
+RestartSec=10
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindPaths=/home/gha-runner
+ReadWritePaths=/opt/gha-runner/_work /opt/gha-runner/_diag /var/lib/drift
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,8 @@
+[Unit]
+Description=Limit the outbound traffic of the drift runner
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/etc/drift/hooks/egress.sh

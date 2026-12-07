@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the outbound limits of the drift runner
+
+[Timer]
+OnBootSec=1min
+OnCalendar=*-*-* 01:30:00 UTC
+Unit=drift-egress.service
+
+[Install]
+WantedBy=timers.target

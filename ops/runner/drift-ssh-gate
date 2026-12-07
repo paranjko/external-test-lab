@@ -1,0 +1,11 @@
+#!/bin/bash
+# Forced command of the drift-check key on a host: log every command and pass only what Ansible sends.
+cmd=${SSH_ORIGINAL_COMMAND:-}
+logger -t drift-ssh -- "from=${SSH_CLIENT%% *} cmd=$cmd"
+case "$cmd" in
+  "/bin/sh -c '"*) exec /bin/sh -c "$cmd" ;;
+  internal-sftp | /usr/lib/openssh/sftp-server) exec /usr/lib/openssh/sftp-server ;;
+esac
+logger -t drift-ssh -- "refused"
+echo "drift-ssh-gate: refused" >&2
+exit 1

@@ -72,7 +72,12 @@ jobs:
           persist-credentials: false
       - uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
         with:
-          args: -color
+          args: -color -ignore 'label "devnet-drift" is unknown'
+      - name: Only the drift check runs on the drift runner
+        run: |
+          label="devnet-""drift"
+          used="$(grep -rlw "$label" .github/workflows | sort | tr '\n' ' ')"
+          [ "$used" = ".github/workflows/drift-check.yml " ] || { echo "$label in: $used"; exit 1; }
 
   ansible:
     needs: changes

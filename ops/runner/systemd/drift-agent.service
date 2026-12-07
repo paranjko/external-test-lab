@@ -1,0 +1,12 @@
+[Unit]
+Description=SSH agent that holds the drift-check key during the nightly window
+
+[Service]
+User=gha-runner
+RuntimeDirectory=drift-agent
+RuntimeDirectoryMode=0700
+ExecStart=/usr/bin/ssh-agent -D -a /run/drift-agent/sock
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
