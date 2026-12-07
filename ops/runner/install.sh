@@ -17,7 +17,8 @@ setup() {
   passwd -l gha-runner >/dev/null
   for g in sudo docker adm; do gpasswd -d gha-runner "$g" >/dev/null 2>&1 || true; done
   loginctl disable-linger gha-runner 2>/dev/null || true
-  install -m 0644 /dev/stdin /etc/ssh/sshd_config.d/30-drift.conf <<<"DenyUsers gha-runner"
+  echo "DenyUsers gha-runner" >/etc/ssh/sshd_config.d/30-drift.conf
+  chmod 0644 /etc/ssh/sshd_config.d/30-drift.conf
   sshd -t && systemctl reload ssh
 
   ansible=$(grep -oE 'ansible-core==[0-9.]+' "$repo/ops/ansible/Dockerfile" | head -1)
@@ -30,8 +31,8 @@ setup() {
     curl -fsSL -o "$tgz" "https://github.com/actions/runner/releases/download/v$runner_version/actions-runner-linux-x64-$runner_version.tar.gz"
     echo "$runner_sha256  $tgz" | sha256sum -c --quiet -
     install -d -m 0755 "$R" && tar -xzf "$tgz" -C "$R" && rm -f "$tgz"
-    echo "$runner_version" >"$R/.version"
     "$R/bin/installdependencies.sh" >/dev/null
+    echo "$runner_version" >"$R/.version"
   fi
   chown -R root:root "$R" && chmod -R go-w "$R"
   install -d -o gha-runner -g gha-runner -m 0700 "$R/_work" "$R/_diag" /var/lib/drift
@@ -72,13 +73,20 @@ print("Host *\n  User root\n  IdentityAgent /run/drift-agent/sock\n  IdentitiesO
 EOF
   mv "$D/ssh_config.new" "$D/ssh_config" && chmod 0644 "$D/ssh_config"
   : >"$D/known_hosts.new"
-  awk '$1 == "Host" && $2 != "*" {a=$2} $1 == "HostName" {h=$2} $1 == "Port" {print a, h, $2}' "$D/ssh_config" |
-    while read -r alias host port; do
-      ssh-keyscan -T 5 -t ed25519 -p "$port" "$host" 2>/dev/null | awk -v a="$alias" '{ $1 = a; print }' >>"$D/known_hosts.new"
-    done
+  missing=()
+  while read -r alias host port; do
+    key=$(ssh-keyscan -T 5 -t ed25519 -p "$port" "$host" 2>/dev/null || true)
+    if [[ -n $key ]]; then awk -v a="$alias" '{ $1 = a; print }' <<<"$key" >>"$D/known_hosts.new"; else missing+=("$alias:$port"); fi
+  done < <(awk '$1 == "Host" && $2 != "*" {a=$2} $1 == "HostName" {h=$2} $1 == "Port" {print a, h, $2}' "$D/ssh_config")
   mv "$D/known_hosts.new" "$D/known_hosts" && chmod 0644 "$D/known_hosts"
-  echo "host keys, compare with your own known_hosts:"
-  ssh-keygen -l -f "$D/known_hosts"
+  if [[ -s $D/known_hosts ]]; then
+    echo "host keys, compare with your own known_hosts:"
+    ssh-keygen -l -f "$D/known_hosts"
+  fi
+  if (( ${#missing[@]} )); then
+    echo "no host key from ${missing[*]}: put their SSH ports in $D/ssh_ports and run setup again" >&2
+    return 1
+  fi
 }
 
 register() {
