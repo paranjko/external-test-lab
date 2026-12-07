@@ -1,15 +1,21 @@
 # Read and check everything first; nothing changes until all checks pass.
 - name: Find the proxy-router
   ansible.builtin.command: >-
-    docker ps --filter label=ai.gonka.component=proxy-router
-    --format '{{ "{{" }}.Names{{ "}}" }}|{{ "{{" }}.Label "com.docker.compose.project"{{ "}}" }}|{{ "{{" }}.Label "com.docker.compose.project.working_dir"{{ "}}" }}|{{ "{{" }}.Label "com.docker.compose.project.config_files"{{ "}}" }}|{{ "{{" }}.Label "com.docker.compose.service"{{ "}}" }}|{{ "{{" }}.Label "com.docker.compose.config-hash"{{ "}}" }}'
+    docker ps --filter label=ai.gonka.component=proxy-router --format {{ edge_format | quote }}
+  vars:
+    edge_format: !unsafe "{{.Names}}|{{.Label \"com.docker.compose.project\"}}|\
+      {{.Label \"com.docker.compose.project.working_dir\"}}|{{.Label \"com.docker.compose.project.config_files\"}}|\
+      {{.Label \"com.docker.compose.service\"}}|{{.Label \"com.docker.compose.config-hash\"}}"
   register: edge_proxy_found
   changed_when: false
   check_mode: false
 
 - name: Find Caddy
-  ansible.builtin.shell: >-
+  ansible.builtin.shell: |
+    set -euo pipefail
     docker ps --format '{{ "{{" }}.Names{{ "}}" }} {{ "{{" }}.Image{{ "}}" }}' | awk '$2 ~ /^caddy:/ {print $1}'
+  args:
+    executable: /bin/bash
   register: edge_caddy_found
   changed_when: false
   check_mode: false
@@ -126,9 +132,9 @@
   when: edge_caddy_found.stdout_lines | length == 0
 
 - name: Read the Caddyfile path
-  ansible.builtin.command: >-
-    docker inspect {{ edge_caddy }}
-    --format '{{ "{{" }}range .Mounts{{ "}}" }}{{ "{{" }}if eq .Destination "/etc/caddy/Caddyfile"{{ "}}" }}{{ "{{" }}.Source{{ "}}" }}{{ "{{" }}end{{ "}}" }}{{ "{{" }}end{{ "}}" }}'
+  ansible.builtin.command: docker inspect {{ edge_caddy }} --format {{ edge_format | quote }}
+  vars:
+    edge_format: !unsafe '{{range .Mounts}}{{if eq .Destination "/etc/caddy/Caddyfile"}}{{.Source}}{{end}}{{end}}'
   register: edge_caddyfile_path
   changed_when: false
   check_mode: false
@@ -138,17 +144,24 @@
     src: "{{ edge_caddyfile_path.stdout }}"
   register: edge_caddyfile_raw
 
+- name: Read the Caddyfile mode
+  ansible.builtin.stat:
+    path: "{{ edge_caddyfile_path.stdout }}"
+  register: edge_caddyfile_stat
+
 - name: Set the Caddyfile
   ansible.builtin.set_fact:
     edge_caddyfile: "{{ edge_caddyfile_path.stdout }}"
     edge_caddyfile_old: "{{ edge_caddyfile_raw.content | b64decode }}"
     edge_caddyfile_new: "{{ edge_caddyfile_raw.content | b64decode | caddy_proxy_protocol(edge_upstream) }}"
-    edge_caddy_admin: "{{ edge_caddyfile_raw.content | b64decode | regex_search('(?m)^\\s*admin\\s+(\\S+)', '\\1') | default(['localhost:2019'], true) | first }}"
+    edge_caddy_admin: "{{ edge_caddyfile_raw.content | b64decode | regex_search('(?m)^\\s*admin\\s+(\\S+)', '\\1')
+      | default(['localhost:2019'], true) | first }}"
 
 - name: Read the running Caddy config
-  ansible.builtin.command: curl -fsS http://{{ edge_caddy_admin }}/config/
+  ansible.builtin.uri:
+    url: http://{{ edge_caddy_admin }}/config/
+    return_content: true
   register: edge_caddy_running
-  changed_when: false
   check_mode: false
   no_log: true
 
@@ -173,7 +186,7 @@
 
 - name: Set the Caddy state
   ansible.builtin.set_fact:
-    edge_caddy_running_json: "{{ edge_caddy_running.stdout | from_json | caddy_drop_hide }}"
+    edge_caddy_running_json: "{{ edge_caddy_running.content | from_json | caddy_drop_hide }}"
     edge_caddy_old_json: "{{ edge_caddy_adapted.results[0].stdout | from_json | caddy_drop_hide }}"
     edge_caddy_new_json: "{{ edge_caddy_adapted.results[1].stdout | from_json | caddy_drop_hide }}"
   no_log: true
@@ -200,9 +213,12 @@
     edge_reload_caddy: "{{ edge_caddy_new_json != edge_caddy_old_json }}"
 
 - name: Read the Caddy compose project
-  ansible.builtin.command: >-
-    docker inspect {{ edge_caddy }}
-    --format '{{ "{{" }}index .Config.Labels "com.docker.compose.project"{{ "}}" }}|{{ "{{" }}index .Config.Labels "com.docker.compose.project.working_dir"{{ "}}" }}|{{ "{{" }}index .Config.Labels "com.docker.compose.project.config_files"{{ "}}" }}|{{ "{{" }}index .Config.Labels "com.docker.compose.service"{{ "}}" }}|{{ "{{" }}index .Config.Labels "com.docker.compose.config-hash"{{ "}}" }}'
+  ansible.builtin.command: docker inspect {{ edge_caddy }} --format {{ edge_format | quote }}
+  vars:
+    edge_format: !unsafe "{{index .Config.Labels \"com.docker.compose.project\"}}|\
+      {{index .Config.Labels \"com.docker.compose.project.working_dir\"}}|\
+      {{index .Config.Labels \"com.docker.compose.project.config_files\"}}|\
+      {{index .Config.Labels \"com.docker.compose.service\"}}|{{index .Config.Labels \"com.docker.compose.config-hash\"}}"
   register: edge_caddy_labels
   changed_when: false
   check_mode: false
@@ -270,12 +286,12 @@
   diff: false
   register: edge_env_diff
 
-- name: Caddyfile
+- name: Preview the Caddyfile
   ansible.builtin.copy:
     content: "{{ edge_caddyfile_new }}"
     dest: "{{ edge_caddyfile }}"
+    mode: "{{ edge_caddyfile_stat.stat.mode }}"
   check_mode: true
-  register: edge_caddyfile_diff
 
 # The proxy-router recreate and the Caddy reload run back to back; public requests fail
 # for the seconds between them. A failed step puts both sides back as they were.
@@ -306,7 +322,8 @@
       args:
         stdin: "{{ edge_caddyfile_new }}"
         stdin_add_newline: false
-      when: edge_caddyfile_diff is changed
+      when: edge_caddyfile_new != edge_caddyfile_old
+      changed_when: true
 
     - name: Recreate the proxy-router
       ansible.builtin.shell: |
@@ -315,6 +332,7 @@
       args:
         executable: /bin/bash
       when: edge_recreate_proxy
+      changed_when: true
 
     - name: Recreate Caddy on the current Caddyfile
       ansible.builtin.shell: |
@@ -323,6 +341,7 @@
       args:
         executable: /bin/bash
       when: edge_recreate_caddy
+      changed_when: true
 
     - name: Reload Caddy
       ansible.builtin.command: docker exec -i {{ edge_caddy }} caddy reload --config /dev/stdin --adapter caddyfile
@@ -330,6 +349,7 @@
         stdin: "{{ edge_caddyfile_new }}"
         stdin_add_newline: false
       when: edge_reload_caddy and not edge_recreate_caddy
+      changed_when: true
 
     - name: Read the proxy-router settings after the change
       ansible.builtin.command: docker inspect {{ edge_proxy }} --format '{{ "{{" }}json .Config.Env{{ "}}" }}'
@@ -337,12 +357,13 @@
       changed_when: false
 
     - name: Read the running Caddy config after the change
-      ansible.builtin.command: curl -fsS http://{{ edge_caddy_admin }}/config/
+      ansible.builtin.uri:
+        url: http://{{ edge_caddy_admin }}/config/
+        return_content: true
       register: edge_caddy_running_after
-      until: edge_caddy_running_after.rc == 0
+      until: edge_caddy_running_after.status | default(0) == 200
       retries: 10
       delay: 2
-      changed_when: false
       no_log: true
 
     - name: Read the Caddyfile that Caddy loads on restart after the change
@@ -354,12 +375,13 @@
       ansible.builtin.assert:
         that:
           - ('PROXY_ROUTER_PROXY_PROTOCOL_FROM=' ~ edge_trusted) in (edge_proxy_env_after.stdout | from_json)
-          - (edge_caddy_running_after.stdout | from_json | caddy_drop_hide) == edge_caddy_new_json
+          - (edge_caddy_running_after.content | from_json | caddy_drop_hide) == edge_caddy_new_json
           - (edge_caddy_mounted_after.stdout.split() | first) == (edge_caddyfile_new | hash('sha1'))
         fail_msg: the proxy-router or Caddy did not take the change
         quiet: true
 
-    - name: The participant answers through Caddy
+    # curl, not uri: the request must reach this host by its public name (--resolve, SNI).
+    - name: The participant answers through Caddy  # noqa: command-instead-of-module
       ansible.builtin.command: >-
         curl -sS -o /dev/null -w '%{http_code}' --resolve {{ public_host }}:443:127.0.0.1
         https://{{ public_host }}{{ edge_smoke_path }}
@@ -375,13 +397,15 @@
       loop: "{{ (edge_env_set.results | default([])) | selectattr('backup', 'defined') | selectattr('backup') | list }}"
       loop_control:
         label: "{{ item.item.item }}"
+      changed_when: true
 
     - name: Roll back the Caddyfile in place
       ansible.builtin.shell: cat > {{ edge_caddyfile | quote }}
       args:
         stdin: "{{ edge_caddyfile_old }}"
         stdin_add_newline: false
-      when: edge_caddyfile_diff is changed
+      when: edge_caddyfile_new != edge_caddyfile_old
+      changed_when: true
 
     - name: Roll back the proxy-router
       ansible.builtin.shell: |
@@ -390,6 +414,7 @@
       args:
         executable: /bin/bash
       when: edge_recreate_proxy
+      changed_when: true
 
     - name: Roll back Caddy
       ansible.builtin.shell: |
@@ -404,9 +429,11 @@
         stdin: "{{ edge_caddyfile_old }}"
         stdin_add_newline: false
       when: edge_recreate_caddy or edge_reload_caddy
+      changed_when: true
 
     - name: Stop after the rollback
       ansible.builtin.fail:
         msg: >-
-          "{{ ansible_failed_task.name }}" failed: {{ ansible_failed_result.msg | default('', true) or 'got ' ~ (ansible_failed_result.stdout | default('nothing')) }}.
+          "{{ ansible_failed_task.name }}" failed: {{ ansible_failed_result.msg | default('', true)
+          or 'got ' ~ (ansible_failed_result.stdout | default('nothing')) }}.
           The env files, the Caddyfile, the proxy-router and Caddy are back as they were before this run.
