@@ -25,7 +25,7 @@ ReadWritePaths=/opt/gha-runner/_work /opt/gha-runner/_diag /var/lib/drift
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-RestrictSUIDSGID=yes
+# no RestrictSUIDSGID: it blocks openat2, which tar needs to unpack the actions
 LockPersonality=yes
 
 [Install]
