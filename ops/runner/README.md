@@ -1,6 +1,6 @@
 # Drift-check runner
 
-A self-hosted runner on node15 runs `.github/workflows/drift-check.yml` every night. The workflow runs the playbooks of `ops/ansible` in check mode against all hosts. A difference opens an issue, or adds a comment to the one already open. The issue lists hosts and task names only; the full output with diffs stays in `/var/lib/drift` on node15 for 30 days.
+A self-hosted runner on node15 runs `.github/workflows/drift-check.yml` every night. The workflow runs the playbooks of `ops/ansible` in check mode against all hosts. A difference opens an issue, or adds a comment to the one already open. Every run, clean or not, also posts a short line to Telegram. The issue lists hosts and task names only; the full output with diffs stays in `/var/lib/drift` on node15 for 30 days.
 
 | File | Does |
 |---|---|
@@ -10,6 +10,7 @@ A self-hosted runner on node15 runs `.github/workflows/drift-check.yml` every ni
 | `hooks/egress.sh` | the runner user reaches only GitHub, DNS, the hosts' SSH port and their public API |
 | `drift-ssh-gate`, `node-key.yml` | on the hosts: the key works from node15 only, without a terminal or forwarding, and every command is logged |
 | `drift_summary.py`, `report.py` | collect what would change and report it |
+| `notify.py` | posts the result to the Alerts topic in Telegram, from a GitHub-hosted runner |
 
 ## Install
 
