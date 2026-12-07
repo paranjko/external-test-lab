@@ -36,6 +36,8 @@ setup() {
   fi
   chown -R root:root "$R" && chmod -R go-w "$R"
   install -d -o gha-runner -g gha-runner -m 0700 "$R/_work" "$R/_diag" /var/lib/drift
+  chown -R gha-runner:gha-runner "$R/_work" "$R/_diag"
+  [[ ! -f $R/.runner ]] || registration
 
   install -d -m 0755 "$D" "$D/hooks"
   install -m 0755 "$here"/hooks/*.sh "$D/hooks/"
@@ -96,10 +98,15 @@ register() {
     --token "$token" --name node15-drift --labels devnet-drift --no-default-labels --disableupdate --work _work
   chown root:root "$R"
   find "$R" -maxdepth 1 -type f -name '.*' -exec chown root:root {} +
-  chown root:gha-runner "$R"/.runner "$R"/.credentials*
-  chmod 0640 "$R"/.runner "$R"/.credentials*
+  registration
   systemctl enable --now gha-runner.service
   baseline
+}
+
+# The runner reads its registration through the gha-runner group.
+registration() {
+  chown root:gha-runner "$R"/.runner "$R"/.credentials*
+  chmod 0640 "$R"/.runner "$R"/.credentials*
 }
 
 baseline() {
