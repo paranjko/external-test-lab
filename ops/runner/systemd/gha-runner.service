@@ -7,7 +7,8 @@ Wants=network-online.target drift-agent.service
 User=gha-runner
 WorkingDirectory=/opt/gha-runner
 ExecStartPre=+/etc/drift/hooks/reset.sh
-ExecStart=/opt/gha-runner/run.sh
+# run.sh rewrites run-helper.sh inside the read-only installation
+ExecStart=/opt/gha-runner/bin/Runner.Listener run
 Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=/etc/drift/hooks/job-started.sh
 Environment=ACTIONS_RUNNER_HOOK_JOB_COMPLETED=/etc/drift/hooks/job-completed.sh
 Environment=SSH_AUTH_SOCK=/run/drift-agent/sock
