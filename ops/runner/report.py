@@ -31,6 +31,12 @@ def open_issue():
         page += 1
 
 
+def output(**values):
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+            f.writelines(f"{k}={v}\n" for k, v in values.items())
+
+
 def main():
     path, playbooks = sys.argv[1], set(sys.argv[2:])
     rows, done = [], set()
@@ -56,6 +62,7 @@ def main():
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
         f.write(text + "\n")
     if not rows:
+        output(drift="no")
         return
 
     number = open_issue()
@@ -63,6 +70,7 @@ def main():
         api("POST", f"/issues/{number}/comments", {"body": text})
     else:
         number = api("POST", "/issues", {"title": TITLE, "body": text, "labels": ["workstream:ops"]})["number"]
+    output(drift="yes", issue=f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/issues/{number}")
     sys.exit(f"drift reported in issue #{number}")
 
 

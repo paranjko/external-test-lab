@@ -18,11 +18,41 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: devnet-drift
     timeout-minutes: 70
+    outputs:
+      drift: ${{ steps.check.outputs.drift }}
+      issue: ${{ steps.check.outputs.issue }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Check the hosts against the repository
+        id: check
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: ops/runner/drift-check.sh
+
+  # The bot token never reaches the drift runner: the message goes from a hosted runner.
+  notify:
+    needs: drift
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: ops/runner/notify.py
+          sparse-checkout-cone-mode: false
+      - name: Post the result to the Alerts topic
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_THREAD_ID: ${{ vars.TELEGRAM_ALERTS_THREAD_ID }}
+          RESULT: ${{ needs.drift.result }}
+          DRIFT: ${{ needs.drift.outputs.drift }}
+          ISSUE_URL: ${{ needs.drift.outputs.issue }}
+          RUN_EVENT: ${{ github.event_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 -I ops/runner/notify.py
