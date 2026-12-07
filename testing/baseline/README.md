@@ -18,4 +18,4 @@ python3 load.py --base https://<gateway>/gateway/v6 --key-file <client key file>
 python3 summary.py <run dir>
 ```
 
-`run.json` keeps the stages, `max_tokens`, seed and dataset sha256: the same arguments repeat the same requests.
+`run.json` keeps the stages, `max_tokens`, seed and dataset sha256: the same arguments repeat the same requests. A request carries only the model, messages, streaming and `max_tokens`; sampling parameters of a row are not sent, so every run uses the model's defaults.

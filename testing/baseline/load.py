@@ -62,6 +62,7 @@ def body_for(n):
     row = rows[order[n % len(rows)]]
     messages = json.loads(json.dumps(row["messages"]))
     messages[-1]["content"] += f"\n[req:{run_id}-{n}]"
+    # Sampling parameters of the row are not sent: the baseline fixes the request shape.
     return {"model": args.model, "messages": messages, "stream": True, "stream_options": {"include_usage": True},
             "max_tokens": args.max_tokens or row.get("max_tokens", 256)}, order[n % len(rows)]
 
@@ -75,6 +76,7 @@ def one(n, stage):
         conn = (http.client.HTTPSConnection(url.hostname, url.port or 443, timeout=args.timeout, context=ctx)
                 if url.scheme == "https" else http.client.HTTPConnection(url.hostname, url.port or 80, timeout=args.timeout))
         conn.request("POST", url.path, json.dumps(body), {"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
+        sock = conn.sock
         resp = conn.getresponse()
         rec["status"] = resp.status
         rec["headers_s"] = time.monotonic() - t0
@@ -84,9 +86,11 @@ def one(n, stage):
         else:
             got_done = False
             while True:
-                if time.monotonic() - t0 > args.timeout:
+                remaining = args.timeout - (time.monotonic() - t0)
+                if remaining <= 0:
                     rec["error"] = "timeout"
                     break
+                sock.settimeout(remaining)
                 line = resp.readline()
                 if not line:
                     break
@@ -95,7 +99,10 @@ def one(n, stage):
                     continue
                 data = line[5:].strip()
                 if data == b"[DONE]":
-                    got_done = True
+                    if time.monotonic() - t0 > args.timeout:
+                        rec["error"] = "timeout"
+                    else:
+                        got_done = True
                     break
                 chunk = json.loads(data)
                 if chunk.get("error"):
