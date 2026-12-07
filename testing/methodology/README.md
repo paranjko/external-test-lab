@@ -9,7 +9,7 @@ A gateway build can ship more often than a DevShard version. Each DevShard versi
 
 ## Scope
 
-The Lab checks a build or a version on DevNet only. Unit tests, integration tests and local tests on mocks stay with the developers. Their results come with the build or the candidate. The form of these results is not fixed yet.
+The Lab checks gateway builds and DevShard versions on DevNet. The chain itself is not under test. Unit tests, integration tests and local tests on mocks stay with the developers. A build or a candidate comes with a link to the passing CI run of its last commit.
 
 ## Form of a step
 
@@ -24,13 +24,22 @@ Every step has the same fields:
 
 The summary table of each methodology names the tool of every step: a script or checklist of this repository, or `none yet`.
 
+## Baseline
+
+The baseline is the set of measurements of the previous build or version: latency, throughput, client error share and memory. A new build or version is compared with it.
+
+- It is taken on the same stand, under the same load. For a gateway build the previous build runs beside the new one in the same minutes.
+- It is taken two ways: through the gateway, and directly to DevShard without the gateway.
+- The results of each version are kept in [reports](../../reports): the summary tables, the scenario and settings of the run, and the checksums of the raw archives. The raw logs and archives stay with the Lab.
+
+A result without a baseline is described, not compared.
+
 ## Rules
 
-- The baseline is the previous build or version on the same stand, under the same load, in the same minutes. A result without a baseline is described, not compared.
 - A verdict needs a threshold with a source. A result without a threshold is reported against the baseline, without `PASS` or `FAIL`.
 - Durations are counted in stand epochs. A load step covers whole PoC and confirmation PoC windows. The windows are read from the chain.
 - A confirmed defect gets its own issue. The retest result goes into that issue.
-- The check stops when the build does not start or the smoke step fails.
+- The check stops when the build does not start or the smoke fails.
 
 ## Test issue
 

@@ -1,0 +1,25 @@
+- name: Read the epoch phase
+  ansible.builtin.uri:
+    url: "{{ edge_epoch_url }}"
+    return_content: true
+  delegate_to: localhost
+  become: false
+  vars:
+    # run.sh mounts only ~/.ssh: the home directory in its container is not writable.
+    ansible_remote_tmp: /tmp/ansible/tmp
+  register: edge_epoch
+  until: edge_epoch.status == 200
+  retries: 6
+  delay: 10
+  check_mode: false
+
+- name: Restart only in the Inference phase, well before the next PoC
+  ansible.builtin.assert:
+    that:
+      - edge_epoch.json.phase == 'Inference'
+      - edge_blocks_left | int >= edge_min_blocks_before_poc
+    fail_msg: "phase {{ edge_epoch.json.phase }}, {{ edge_blocks_left }} blocks to the next PoC"
+    success_msg: "phase {{ edge_epoch.json.phase }}, {{ edge_blocks_left }} blocks to the next PoC"
+  vars:
+    edge_blocks_left: "{{ edge_epoch.json.epoch_stages.next_poc_start | int - edge_epoch.json.block_height | int }}"
+  ignore_errors: "{{ ansible_check_mode }}"

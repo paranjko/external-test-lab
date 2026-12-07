@@ -25,3 +25,6 @@ models:
 
 # The ML proxy in front of each ML node.
 nginx_image: nginx:1.30.8@sha256:755983e0e0e568e4c86297cc91485d7a6f9fb73e42d8a19cdba3eac9e8b8cfc9
+
+# Caddy in front of the proxy-router on validators published over https.
+caddy_image: caddy:2.11.7-alpine@sha256:e70b164da81ef698b3ad19af799ea6086ce6d9e48ed4079eb9fe26f6fbf14ee5

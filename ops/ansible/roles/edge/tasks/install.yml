@@ -1,0 +1,190 @@
+# A validator published over http: the proxy-router holds port 80 itself.
+# Move it to the loopback upstream and start Caddy on 80 and 443 in front of it.
+- name: Set the new Caddy
+  ansible.builtin.set_fact:
+    edge_caddyfile: "{{ edge_caddy_dir }}/Caddyfile"
+    edge_caddyfile_new: "{{ lookup('ansible.builtin.template', 'Caddyfile.j2') }}"
+    edge_install_env:
+      PROXY_ROUTER_PROXY_PROTOCOL_FROM: "{{ edge_trusted }}"
+      API_PORT: "{{ edge_upstream }}"
+    edge_config_env: "{{ edge_env_targets | selectattr('item', 'equalto', 'config.env') | map(attribute='content') | map('b64decode') | first | default('') }}"
+
+- name: config.env publishes the proxy-router through API_PORT
+  ansible.builtin.assert:
+    that: edge_config_env is search('(?m)^(export\s+)?API_PORT=')
+    fail_msg: "{{ edge_dir }}/config.env has no API_PORT: the proxy-router port cannot be moved"
+    quiet: true
+
+- name: Look for a container named {{ edge_caddy_name }}, running or not
+  ansible.builtin.command: docker ps -a -q --filter name=^{{ edge_caddy_name }}$
+  register: edge_install_name
+  changed_when: false
+  check_mode: false
+
+- name: No container holds the name {{ edge_caddy_name }}
+  ansible.builtin.assert:
+    that: edge_install_name.stdout | length == 0
+    fail_msg: "a stopped container {{ edge_caddy_name }} exists ({{ edge_install_name.stdout }}): start or remove it by hand first"
+    quiet: true
+
+- name: Show what changes
+  ansible.builtin.debug:
+    msg: >-
+      start {{ edge_caddy_name }} ({{ caddy_image }}) on 80 and 443 for {{ public_host }};
+      recreate {{ edge_proxy }} with config.env API_PORT
+      {{ edge_config_env | regex_findall('^(?:export\s+)?API_PORT=(.*)$', multiline=True) | first }} -> {{ edge_upstream }},
+      PROXY_ROUTER_PROXY_PROTOCOL_FROM {{ edge_trusted }}
+  changed_when: ansible_check_mode
+
+- name: Restart only in the Inference phase
+  ansible.builtin.include_tasks: phase.yml
+  vars:
+    edge_epoch_url: "http://{{ public_host }}/v1/epochs/latest"
+
+- name: config.env
+  ansible.builtin.lineinfile:
+    path: "{{ edge_dir }}/config.env"
+    regexp: '^(export\s+)?{{ item.key }}='
+    line: "{{ 'export ' if edge_config_env is search('(?m)^export ') else '' }}{{ item.key }}={{ item.value }}"
+  loop: "{{ edge_install_env | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  check_mode: true
+  diff: false
+
+- name: Caddyfile
+  ansible.builtin.copy:
+    content: "{{ edge_caddyfile_new }}"
+    dest: "{{ edge_caddyfile }}"
+  check_mode: true
+
+# Between the proxy-router recreate and the Caddy start the host does not answer for a few seconds.
+# A failed step removes Caddy and puts the proxy-router back on its port.
+- name: Install
+  when: not ansible_check_mode
+  block:
+    - name: The Caddyfile is valid
+      ansible.builtin.command: docker run --rm -i {{ caddy_image }} caddy adapt --config /dev/stdin --adapter caddyfile
+      args:
+        stdin: "{{ edge_caddyfile_new }}"
+        stdin_add_newline: false
+      register: edge_install_adapted
+      changed_when: false
+
+    - name: Set the proxy-router port and trust in config.env
+      ansible.builtin.lineinfile:
+        path: "{{ edge_dir }}/config.env"
+        regexp: '^(export\s+)?{{ item.key }}='
+        line: "{{ 'export ' if edge_config_env is search('(?m)^export ') else '' }}{{ item.key }}={{ item.value }}"
+      loop: "{{ edge_install_env | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      diff: false
+
+    - name: Caddy directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - "{{ edge_caddy_dir }}"
+        - "{{ edge_caddy_dir }}/data"
+        - "{{ edge_caddy_dir }}/config"
+
+    - name: Write the Caddyfile
+      ansible.builtin.copy:
+        content: "{{ edge_caddyfile_new }}"
+        dest: "{{ edge_caddyfile }}"
+        mode: "0644"
+      diff: false
+
+    - name: Recreate the proxy-router on its new port
+      ansible.builtin.shell: |
+        set -euo pipefail
+        {{ edge_compose }} up -d --no-deps {{ edge_service | quote }}
+      args:
+        executable: /bin/bash
+
+    - name: Start Caddy
+      ansible.builtin.command: >-
+        docker run -d --name {{ edge_caddy_name }} --restart unless-stopped --network host
+        -v {{ edge_caddyfile }}:/etc/caddy/Caddyfile:ro
+        -v {{ edge_caddy_dir }}/data:/data -v {{ edge_caddy_dir }}/config:/config
+        {{ caddy_image }} caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+      register: edge_install_started
+
+    - name: Read the proxy-router settings after the install
+      ansible.builtin.command: docker inspect {{ edge_proxy }} --format '{{ "{{" }}json .Config.Env{{ "}}" }}'
+      register: edge_install_env_after
+      changed_when: false
+
+    - name: Read the running Caddy config after the install
+      ansible.builtin.command: curl -fsS http://localhost:2019/config/
+      register: edge_install_running
+      until: edge_install_running.rc == 0
+      retries: 10
+      delay: 2
+      changed_when: false
+      no_log: true
+
+    - name: The proxy-router trusts the gateway, and Caddy runs the new Caddyfile
+      ansible.builtin.assert:
+        that:
+          - ('PROXY_ROUTER_PROXY_PROTOCOL_FROM=' ~ edge_trusted) in (edge_install_env_after.stdout | from_json)
+          - (edge_install_running.stdout | from_json | caddy_drop_hide) == (edge_install_adapted.stdout | from_json | caddy_drop_hide)
+        fail_msg: the proxy-router or Caddy did not take the change
+        quiet: true
+
+    # The first certificate takes up to a minute or two.
+    - name: The participant answers over https
+      ansible.builtin.command: >-
+        curl -sS -o /dev/null -w '%{http_code}' --resolve {{ public_host }}:443:127.0.0.1
+        https://{{ public_host }}{{ edge_smoke_path }}
+      register: edge_install_smoke
+      until: edge_install_smoke.stdout == '200'
+      retries: 30
+      delay: 5
+      changed_when: false
+      failed_when: false
+
+    - name: The participant answered over https
+      ansible.builtin.assert:
+        that: edge_install_smoke.stdout == '200'
+        fail_msg: "https://{{ public_host }}{{ edge_smoke_path }} answered {{ edge_install_smoke.stdout | default('nothing') }}"
+        quiet: true
+
+  rescue:
+    - name: Remove the Caddy this run started
+      ansible.builtin.command: docker rm -f {{ edge_install_started.stdout }}
+      when: edge_install_started.stdout | default('') | length > 0
+
+    - name: Roll back config.env
+      ansible.builtin.lineinfile:
+        path: "{{ edge_dir }}/config.env"
+        regexp: '^(export\s+)?{{ item.key }}='
+        line: "{{ item.value }}"
+        state: "{{ 'present' if item.value else 'absent' }}"
+      diff: false
+      loop: "{{ edge_old_env | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      vars:
+        edge_old_env:
+          PROXY_ROUTER_PROXY_PROTOCOL_FROM: "{{ edge_config_env | regex_search('(?m)^(export\\s+)?PROXY_ROUTER_PROXY_PROTOCOL_FROM=.*$') or '' }}"
+          API_PORT: "{{ edge_config_env | regex_search('(?m)^(export\\s+)?API_PORT=.*$') or '' }}"
+
+    - name: Put the proxy-router back on its port
+      ansible.builtin.shell: |
+        set -euo pipefail
+        {{ edge_compose }} up -d --no-deps {{ edge_service | quote }}
+      args:
+        executable: /bin/bash
+
+    - name: Stop after the rollback
+      ansible.builtin.fail:
+        msg: >-
+          "{{ ansible_failed_task.name }}" failed: {{ ansible_failed_result.msg | default('', true) or 'got ' ~ (ansible_failed_result.stdout | default('nothing')) }}.
+          Caddy is removed and the proxy-router is back on its port with the old config.env.
+
+- name: The next run checks the installed Caddy like any other
+  ansible.builtin.meta: end_host

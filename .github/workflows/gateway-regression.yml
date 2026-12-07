@@ -1,0 +1,122 @@
+name: gateway-regression
+
+on:
+  workflow_dispatch:
+    inputs:
+      groups:
+        description: Groups to run, space-separated; empty runs all but poc-start
+        required: false
+        default: ''
+      poc_start:
+        description: Also wait for the next PoC start and check it
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 * * * *'
+    - cron: '47 3 * * *'
+  repository_dispatch:
+    types: [gateway-installed]
+
+concurrency:
+  group: gateway-regression-${{ github.event.schedule || github.event_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    if: github.repository == 'paranjko/external-test-lab'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run the pack against the stand gateway
+        env:
+          GATEWAY_URL: ${{ secrets.GATEWAY_REGRESSION_URL }}
+          GATEWAY_ADMIN_URL: ${{ secrets.GATEWAY_REGRESSION_ADMIN_URL }}
+          GATEWAY_CLIENT_KEY: ${{ secrets.GATEWAY_REGRESSION_CLIENT_KEY }}
+          GATEWAY_ADMIN_KEY: ${{ secrets.GATEWAY_REGRESSION_ADMIN_KEY }}
+          GATEWAY_METRICS_KEY: ${{ secrets.GATEWAY_REGRESSION_METRICS_KEY }}
+          GATEWAY_BASELINE_URL: ${{ secrets.GATEWAY_REGRESSION_BASELINE_URL }}
+          GATEWAY_BASELINE_CLIENT_KEY: ${{ secrets.GATEWAY_REGRESSION_BASELINE_CLIENT_KEY }}
+          GATEWAY_MODELS: ${{ vars.GATEWAY_REGRESSION_MODELS }}
+          GATEWAY_CHAIN_RPC: ${{ vars.GATEWAY_REGRESSION_CHAIN_RPC }}
+          GATEWAY_CHAIN_API: ${{ vars.GATEWAY_REGRESSION_CHAIN_API }}
+          PACK_GROUPS: ${{ github.event.schedule == '17 * * * *' && 'smoke keys admin cache stream-drop' || inputs.groups }}
+        run: |
+          set -euo pipefail
+          for v in "$GATEWAY_URL" "$GATEWAY_CLIENT_KEY" "$GATEWAY_ADMIN_KEY" "$GATEWAY_METRICS_KEY" "$GATEWAY_BASELINE_URL" "$GATEWAY_BASELINE_CLIENT_KEY"; do
+            [ -z "$v" ] || echo "::add-mask::$v"
+          done
+          args=()
+          for g in $PACK_GROUPS; do args+=(--group "$g"); done
+          python3 -I testing/gateway-regression/gateway_regression.py "${args[@]}" \
+            --report gateway-regression.json --markdown "$GITHUB_STEP_SUMMARY"
+      - name: Alert to Telegram
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.GATEWAY_REGRESSION_TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.GATEWAY_REGRESSION_TELEGRAM_CHAT_ID }}
+          TELEGRAM_THREAD_ID: ${{ secrets.GATEWAY_REGRESSION_TELEGRAM_THREAD_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_EVENT: ${{ github.event_name }}
+          RUN_SCHEDULE: ${{ github.event.schedule }}
+          GATEWAY_LABEL: ${{ vars.GATEWAY_REGRESSION_LABEL }}
+          GATEWAY_URL: ${{ secrets.GATEWAY_REGRESSION_URL }}
+          GATEWAY_ADMIN_URL: ${{ secrets.GATEWAY_REGRESSION_ADMIN_URL }}
+          GATEWAY_BASELINE_URL: ${{ secrets.GATEWAY_REGRESSION_BASELINE_URL }}
+        run: python3 -I testing/gateway-regression/alert.py gateway-regression.json "$RUN_URL"
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: gateway-regression
+          path: gateway-regression.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  poc-start:
+    if: >-
+      github.repository == 'paranjko/external-test-lab' && github.event.schedule != '17 * * * *' &&
+      (github.event_name != 'workflow_dispatch' || inputs.poc_start)
+    runs-on: ubuntu-latest
+    timeout-minutes: 200
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Wait for the next PoC start and check the answers around it
+        env:
+          GATEWAY_URL: ${{ secrets.GATEWAY_REGRESSION_URL }}
+          GATEWAY_CLIENT_KEY: ${{ secrets.GATEWAY_REGRESSION_CLIENT_KEY }}
+          GATEWAY_MODELS: ${{ vars.GATEWAY_REGRESSION_MODELS }}
+          GATEWAY_CHAIN_RPC: ${{ vars.GATEWAY_REGRESSION_CHAIN_RPC }}
+          GATEWAY_CHAIN_API: ${{ vars.GATEWAY_REGRESSION_CHAIN_API }}
+        run: |
+          set -euo pipefail
+          for v in "$GATEWAY_URL" "$GATEWAY_CLIENT_KEY"; do
+            [ -z "$v" ] || echo "::add-mask::$v"
+          done
+          python3 -I testing/gateway-regression/gateway_regression.py --group poc-start \
+            --report poc-start.json --markdown "$GITHUB_STEP_SUMMARY"
+      - name: Alert to Telegram
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.GATEWAY_REGRESSION_TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.GATEWAY_REGRESSION_TELEGRAM_CHAT_ID }}
+          TELEGRAM_THREAD_ID: ${{ secrets.GATEWAY_REGRESSION_TELEGRAM_THREAD_ID }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUN_EVENT: ${{ github.event_name }}
+          RUN_SCHEDULE: ${{ github.event.schedule }}
+          GATEWAY_LABEL: ${{ vars.GATEWAY_REGRESSION_LABEL }}
+          GATEWAY_URL: ${{ secrets.GATEWAY_REGRESSION_URL }}
+        run: python3 -I testing/gateway-regression/alert.py poc-start.json "$RUN_URL" "старт PoC"
+      - if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: poc-start
+          path: poc-start.json
+          if-no-files-found: ignore
+          retention-days: 30
