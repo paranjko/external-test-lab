@@ -1,0 +1,12 @@
+# Community DevNet network profile, as the hosts serving Qwen3-4B-Thinking-2507 ran on 2026-12-08.
+GDC_MODEL_PROFILE_SCOPE=network
+MODEL_ID=Qwen/Qwen3-4B-Thinking-2507
+MODEL_REVISION=768f209d9ea81521153ed38c47d515654e938aea
+MODEL_MIN_VRAM_MIB=16303
+MLNODE_DTYPE=bfloat16
+MLNODE_CONTEXT_LENGTH=25000
+MLNODE_MAX_NUM_SEQS=32
+MLNODE_MAX_CONCURRENT=32
+MLNODE_GPU_MEMORY_UTILIZATION=0.85
+MLNODE_TENSOR_PARALLEL_SIZE=1
+MLNODE_VLLM_ARGS='--enable-auto-tool-choice --tool-call-parser hermes --reasoning-parser deepseek_r1 --kv-cache-dtype fp8 --scheduling-policy priority'
