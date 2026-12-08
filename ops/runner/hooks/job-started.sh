@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Refuse every job on the drift runner except the drift check from main, before its first step.
+# Refuse every job on the drift runner except the drift check from main, before its first step;
+# for that job, ask root for the key.
 set -u
 repo=paranjko/external-test-lab
 reason=""
@@ -13,3 +14,4 @@ if [[ -n "$reason" ]]; then
   echo "drift runner refused this job: $reason" >&2
   exit 1
 fi
+/etc/drift/hooks/ask-key.sh load || { echo "drift runner: the key was not loaded" >&2; exit 1; }

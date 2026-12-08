@@ -1,0 +1,12 @@
+[Unit]
+Description=Requests from the drift runner's hooks to load or drop the key
+
+[Socket]
+ListenStream=/run/drift-key.sock
+SocketUser=root
+SocketGroup=gha-runner
+SocketMode=0660
+Accept=yes
+
+[Install]
+WantedBy=sockets.target
