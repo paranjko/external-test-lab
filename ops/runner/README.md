@@ -7,7 +7,7 @@ A self-hosted runner on node15 runs `.github/workflows/drift-check.yml` once a d
 | `hooks/job-started.sh` | refuses every job except `drift` of `drift-check.yml` from `main`, by schedule or by hand; asks for the key for that job |
 | `hooks/job-completed.sh` | drops the key and empties the work and home folders |
 | `hooks/reset.sh` | before each runner start: kills the runner user's processes, empties its work and home folders |
-| `hooks/key.sh`, `hooks/ask-key.sh` | as root, on a request from the hooks: loads the key into the agent for a running job if the installed files match the baseline, drops it after |
+| `hooks/key.sh`, `hooks/ask-key.sh` | as root, on a request from inside the running job: kills runner-user processes left outside it, loads the key into the agent if the installed files match the baseline, drops it after |
 | `hooks/egress.sh` | the runner user reaches only GitHub, DNS, the hosts' SSH port and their public API |
 | `drift-ssh-gate`, `node-key.yml` | on the hosts: the key works from node15 only, without a terminal or forwarding, and every command is logged |
 | `drift_summary.py`, `report.py` | collect what would change and report it |
