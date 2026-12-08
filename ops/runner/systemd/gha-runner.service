@@ -1,7 +1,7 @@
 [Unit]
-Description=GitHub Actions runner for the nightly drift check
-After=network-online.target drift-agent.service
-Wants=network-online.target drift-agent.service
+Description=GitHub Actions runner for the daily drift check
+After=network-online.target drift-agent.service drift-key.socket
+Wants=network-online.target drift-agent.service drift-key.socket
 
 [Service]
 User=gha-runner

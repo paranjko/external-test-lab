@@ -1,5 +1,5 @@
 [Unit]
-Description=SSH agent that holds the drift-check key during the nightly window
+Description=SSH agent that holds the drift-check key while the check runs
 
 [Service]
 User=gha-runner

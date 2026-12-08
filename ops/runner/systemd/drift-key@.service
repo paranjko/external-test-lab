@@ -1,0 +1,10 @@
+[Unit]
+Description=Load or drop the drift-check key
+Requires=drift-agent.service
+After=drift-agent.service
+
+[Service]
+ExecStart=/etc/drift/hooks/key.sh
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal

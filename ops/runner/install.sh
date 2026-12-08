@@ -2,7 +2,7 @@
 # Install the drift-check runner on node15, as root, from a checkout of this repository.
 #   ./install.sh setup      user, Ansible, runner, hooks, units, key, SSH config, outbound limits
 #   ./install.sh register   register the runner once with a token from Settings > Actions > Runners
-#   ./install.sh baseline   record the installed files; the window opens only when they match
+#   ./install.sh baseline   record the installed files; the key is loaded only when they match
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(git -C "$here" rev-parse --show-toplevel)"
@@ -39,6 +39,10 @@ setup() {
   chown -R gha-runner:gha-runner "$R/_work" "$R/_diag"
   [[ ! -f $R/.runner ]] || registration
 
+  # the clock window of the first version
+  systemctl disable --now drift-window-open.timer drift-window-close.timer 2>/dev/null || true
+  rm -f /etc/systemd/system/drift-window* "$D/hooks/window.sh"
+
   install -d -m 0755 "$D" "$D/hooks"
   install -m 0755 "$here"/hooks/*.sh "$D/hooks/"
   install -m 0644 "$here"/systemd/* /etc/systemd/system/
@@ -47,7 +51,7 @@ setup() {
 
   ssh_config
   systemctl daemon-reload
-  systemctl enable --now drift-agent.service drift-egress.timer drift-window-open.timer drift-window-close.timer
+  systemctl enable --now drift-agent.service drift-egress.timer drift-key.socket
   systemctl start drift-egress.service
   echo "public key for the hosts: $(cat "$D/key/drift_ed25519.pub")"
 }
