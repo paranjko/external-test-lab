@@ -4,8 +4,8 @@ set -Eeuo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 package="$root/node_modules/leaflet/package.json"
 swagger_package="$root/node_modules/swagger-ui-dist/package.json"
-destination="$root/04-ops/site/vendor/leaflet"
-swagger_destination="$root/04-ops/site/vendor/swagger-ui"
+destination="$root/web/vendor/leaflet"
+swagger_destination="$root/web/vendor/swagger-ui"
 
 if [[ ! -r "$package" || ! -r "$swagger_package" ]] || ! node -e '
 const leaflet = require(process.argv[1]);

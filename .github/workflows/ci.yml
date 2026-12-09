@@ -47,7 +47,7 @@ jobs:
           has() { if grep -qE "$1" <<<"$files"; then echo true; else echo false; fi; }
           {
             echo "testing=$(has '^testing/|^\.github/workflows/ci(-testing)?\.yml$')"
-            echo "skills=$(has '^skills/|^net-deployment-runbook/04-ops/site/trace/|^\.github/workflows/(ci|skills-ref)\.yml$')"
+            echo "skills=$(has '^skills/|^ops/site/web/trace/|^\.github/workflows/(ci|skills-ref)\.yml$')"
             echo "workflows=$(has '^\.github/workflows/')"
             echo "ansible=$(has '^ops/ansible/|^\.github/workflows/ci\.yml$')"
           } | tee -a "$GITHUB_OUTPUT"

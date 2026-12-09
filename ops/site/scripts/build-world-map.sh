@@ -6,7 +6,7 @@ usage() {
 }
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-output="$root/04-ops/site/world-map.svg"
+output="$root/web/world-map.svg"
 source_archive=""
 
 while (($#)); do

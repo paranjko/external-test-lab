@@ -2,13 +2,13 @@
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-tmp_root="${TMPDIR:-$ROOT/../.data/preview-tmp}"
+tmp_root="${TMPDIR:-$ROOT/.data/preview-tmp}"
 mkdir -p "$tmp_root"
 tmp="$(mktemp -d "$tmp_root/gdc-site-release-paths.XXXXXX")"
 trap 'rm -rf -- "$tmp"' EXIT
 
 make -C "$ROOT" prepare-static-site site_release_dir="$tmp/site"
-cmp "$ROOT/../install_inferenced.sh" "$tmp/site/install_inferenced.sh"
+cmp "$ROOT/../../install_inferenced.sh" "$tmp/site/install_inferenced.sh"
 
 node - "$tmp/site" <<'NODE'
 const fs = require('fs');

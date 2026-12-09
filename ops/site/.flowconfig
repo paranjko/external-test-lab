@@ -1,0 +1,14 @@
+[ignore]
+.*/node_modules/.*
+
+[include]
+<PROJECT_ROOT>/web
+
+[libs]
+
+[lints]
+
+[options]
+all=false
+
+[strict]

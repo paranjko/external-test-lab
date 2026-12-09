@@ -2,13 +2,13 @@
 set -Eeuo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SOURCE="$ROOT/04-ops/site/src"
-DESTINATION="$ROOT/04-ops/site"
+SOURCE="$ROOT/web/src"
+DESTINATION="$ROOT/web"
 FLOW_VERSION="${FLOW_VERSION:-0.281.0}"
 FLOW_REMOVE_TYPES_VERSION="${FLOW_REMOVE_TYPES_VERSION:-2.281.0}"
 PRETTIER_VERSION="${PRETTIER_VERSION:-3.6.2}"
 MODE=--write
-DESTINATION="$ROOT/04-ops/site"
+DESTINATION="$ROOT/web"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in

@@ -49,7 +49,7 @@ if (!Number.isInteger(expectedCardCount) || expectedCardCount < 0) {
   throw new Error('GDC_EXPECT_CARD_COUNT must be a non-negative integer');
 }
 
-const browserTempRoot = process.env.GDC_BROWSER_TMPDIR || join(process.cwd(), '..', '.data', 'browser-tmp');
+const browserTempRoot = process.env.GDC_BROWSER_TMPDIR || join(process.cwd(), '.data', 'browser-tmp');
 await mkdir(browserTempRoot, { recursive: true });
 const profile = await mkdtemp(join(browserTempRoot, 'gdc-homepage-chrome-'));
 const chrome = process.env.CHROME_BIN || 'google-chrome';

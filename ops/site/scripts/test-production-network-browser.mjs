@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startChromeDevTools, stopChromeDevTools } from "./chrome-devtools.mjs";
 
-const site = new URL("../04-ops/site/", import.meta.url);
+const site = new URL("../web/", import.meta.url);
 const profile = await mkdtemp(join(tmpdir(), "gdc-production-browser-"));
 const requests = [];
 const nodeId = "a".repeat(40), validator = "B".repeat(40);

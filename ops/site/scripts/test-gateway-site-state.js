@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const childProcess = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const temporaryRoot = process.env.TMPDIR || path.join(__dirname, '..', '..', '.data', 'preview-tmp');
+const temporaryRoot = process.env.TMPDIR || path.join(__dirname, '..', '.data', 'preview-tmp');
 fs.mkdirSync(temporaryRoot, { recursive: true });
 const siteBuild = fs.mkdtempSync(path.join(temporaryRoot, 'gdc-site-test-'));
 childProcess.execFileSync(
@@ -133,7 +133,7 @@ assert.deepEqual(state.classify(liveCapacity, 1, { ...trafficReadyProbe, complet
 });
 assert.equal(state.classify(liveCapacity, 1, { ...trafficReadyProbe, permit_height: 99 }, now).state, 'UNAVAILABLE');
 assert.equal(state.classify(liveCapacity, 1, unknownReadinessProbe, now).state, 'UNAVAILABLE');
-const gatewaySiteSource = fs.readFileSync(path.join(__dirname, '..', '04-ops/site/src/app.js'), 'utf8');
+const gatewaySiteSource = fs.readFileSync(path.join(__dirname, '..', 'web/src/app.js'), 'utf8');
 // The page reads gateway load from one fixed status route, never from a gateway API.
 assert.doesNotMatch(gatewaySiteSource, /statusUrl\("\/gateway\//);
 assert.doesNotMatch(gatewaySiteSource, /statusUrl\(`\/gateways\//);
@@ -527,7 +527,7 @@ assert.match(siteApp, /\$\("devshard-versions"\)/);
 assert.match(siteApp, /refreshDevShardVersions/);
 assert.match(siteApp, /approved_versions/);
 assert.match(
-  fs.readFileSync(path.join(__dirname, '..', '04-ops/site/src/host-state.js'), 'utf8'),
+  fs.readFileSync(path.join(__dirname, '..', 'web/src/host-state.js'), 'utf8'),
   /Public endpoint unavailable/,
 );
 assert.match(siteApp, /class="node-toggle"/);
@@ -561,11 +561,11 @@ assert.doesNotMatch(siteApp, /\$\{display\.text\} \(\$\{e\.message\}\)/);
 assert.doesNotMatch(siteApp, /quality-health-state'\)\.textContent=state\.toUpperCase/);
 
 const readability = fs.readFileSync(
-  path.join(__dirname, '..', '04-ops', 'site', 'readability.css'),
+  path.join(__dirname, '..', 'web', 'readability.css'),
   'utf8',
 );
 const siteIndex = fs.readFileSync(
-  path.join(__dirname, '..', '04-ops', 'site', 'index.html'),
+  path.join(__dirname, '..', 'web', 'index.html'),
   'utf8',
 );
 for (const removed of ['join-node', 'epoch-overview', 'verification-results', 'devshard-execution', 'gateway-quality', 'gateway-access'])
@@ -576,7 +576,7 @@ assert.match(siteIndex, /<link rel="stylesheet" href="theme\.css">/);
 // The stored theme applies from the document head; the switch sits in the top navigation.
 assert.match(siteIndex, /<head>[\s\S]*<script src="theme\.js"><\/script>[\s\S]*<\/head>/);
 assert.match(siteIndex, /<button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to dark theme" aria-pressed="false">/);
-const siteTheme = fs.readFileSync(path.join(__dirname, '..', '04-ops', 'site', 'theme.css'), 'utf8');
+const siteTheme = fs.readFileSync(path.join(__dirname, '..', 'web', 'theme.css'), 'utf8');
 assert.match(siteTheme, /:root\[data-theme="dark"\]\{/);
 assert.match(siteTheme, /@media \(prefers-color-scheme:dark\)\{:root:not\(\[data-theme="light"\]\)\{/);
 {
@@ -1038,7 +1038,7 @@ async function testRpcObservation() {
     return {result: {block_height: page === '1' ? '88' : '89', count: '1', total: '2', validators: [{address: page === '1' ? 'a'.repeat(40) : 'b'.repeat(40), voting_power: '1'}]}};
   }));
   process.env.NODE_GUARD_NO_LISTEN = '1';
-  const guard = require('../../ops/preview/node-observation-guard.mjs');
+  const guard = require('./node-observation-guard.mjs');
   assert.equal(guard.validPath(new URL('https://node0.gonka-dev.net/chain-rpc/validators?per_page=100')), true);
   assert.equal(guard.validPath(new URL('https://node0.gonka-dev.net/chain-rpc/validators?height=88&page=1&per_page=100')), true);
   assert.equal(guard.validPath(new URL('https://node0.gonka-dev.net/chain-rpc/validators?per_page=100&page=2&height=88')), true);

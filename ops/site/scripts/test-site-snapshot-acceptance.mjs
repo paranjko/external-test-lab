@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const site = new URL('../04-ops/site/', import.meta.url);
+const site = new URL('../web/', import.meta.url);
 const capture = fileURLToPath(new URL('./capture-homepage-viewport.mjs', import.meta.url));
 const outputRoot = await mkdtemp(join(tmpdir(), 'gdc-snapshot-acceptance-'));
 const output = join(outputRoot, 'preview.png');
