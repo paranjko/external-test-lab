@@ -43,7 +43,7 @@
 
 - name: Kernel settings
   ansible.builtin.copy:
-    src: "{{ host_prep_runbook }}/sysctl-gonka.conf"
+    src: sysctl-gonka.conf
     dest: /etc/sysctl.d/99-gonka.conf
     mode: "0644"
   notify: Apply sysctl

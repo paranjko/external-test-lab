@@ -1,5 +1,5 @@
 - name: Select the NVIDIA driver
-  ansible.builtin.script: "{{ host_prep_runbook }}/select-nvidia-driver.sh {{ host_prep_min_driver }}"
+  ansible.builtin.script: "select-nvidia-driver.sh {{ host_prep_min_driver }}"
   register: host_prep_driver_candidate
   changed_when: false
   check_mode: false
