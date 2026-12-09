@@ -1,7 +1,0 @@
-[Unit]
-Description=Collect Gonka component runtime versions for %i
-After=docker.service
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/libexec/gdc-collect-versions %i

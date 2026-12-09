@@ -40,7 +40,7 @@ class PackageTests(unittest.TestCase):
         self.archive = self.base / "skill.zip"
         package(SOURCE, self.archive)
         self.page = Page()
-        self.page.feed((ROOT / "net-deployment-runbook/04-ops/site/trace/index.html").read_text())
+        self.page.feed((ROOT / "ops/site/web/trace/index.html").read_text())
 
     def test_deterministic_contents_and_manifest(self):
         second = self.base / "second.zip"
@@ -70,7 +70,7 @@ class PackageTests(unittest.TestCase):
         command_id = "skill-install-command"
         if installer:
             artifact = self.base / "original-install.sh"
-            artifact.write_bytes((ROOT / "net-deployment-runbook/04-ops/site/trace/install.sh").read_bytes())
+            artifact.write_bytes((ROOT / "ops/site/web/trace/install.sh").read_bytes())
             command_id = "install-command"
         if tamper:
             with artifact.open("ab") as stream:
@@ -106,7 +106,7 @@ class PackageTests(unittest.TestCase):
         self.assertFalse(list(self.base.glob("*/gonka-validator-diagnosis")))
 
     def test_official_installer_pin_and_verified_download(self):
-        script = ROOT / "net-deployment-runbook/04-ops/site/trace/install.sh"
+        script = ROOT / "ops/site/web/trace/install.sh"
         self.assertEqual(self.page.values["installer-sha256"], hashlib.sha256(script.read_bytes()).hexdigest())
         result, receipt = self.run_install(installer=True)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -133,7 +133,7 @@ class PackageTests(unittest.TestCase):
             # Network alone is mocked as a shell function using an absolute
             # system cp; PATH reset and checksum/extraction remain unchanged.
             mock = 'curl() { /bin/cp "$TEST_ARCHIVE" "$4"; }\n'
-            artifact = (ROOT / "net-deployment-runbook/04-ops/site/trace/install.sh"
+            artifact = (ROOT / "ops/site/web/trace/install.sh"
                         if command_id == "install-command" else self.archive)
             result = subprocess.run(["/bin/sh", "-c", mock + command],
                                     env={"PATH": str(malicious), "TMPDIR": str(self.base),

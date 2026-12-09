@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="Gonka External Test Lab Community DevNet: live public network status and test evidence">
+  <title>Gonka DevNet Community</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/JetBrainsMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/JetBrainsMono-Bold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="overrides.css">
+  <link rel="stylesheet" href="contract.css">
+  <link rel="stylesheet" href="readability.css">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <link rel="preload" href="fonts/Inter-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="theme.css">
+  <script src="theme.js"></script>
+</head>
+<body>
+  <nav class="site-nav" aria-label="Site">
+    <div class="site-nav-inner">
+      <a class="site-brand" href="#top"><i aria-hidden="true"></i>Gonka <small>DevNet</small></a>
+      <div class="site-links">
+        <a href="#network">Hosts</a>
+        <a href="#network-map-title">Map</a>
+        <a href="#gateway-traffic">Traffic</a>
+        <a href="https://github.com/paranjko/external-test-lab/tree/main/reports/monthly" target="_blank" rel="noopener">Reports</a>
+        <a class="site-cta" href="https://github.com/paranjko/external-test-lab" target="_blank" rel="noopener">GitHub ↗</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to dark theme" aria-pressed="false">
+          <svg class="theme-icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"/></svg>
+          <svg class="theme-icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg>
+        </button>
+      </div>
+    </div>
+  </nav>
+  <main>
+    <header id="top" class="hero">
+      <div class="hero-copy"><span class="eyebrow">EXTERNAL TEST LAB</span><h1>Gonka <em>DevNet</em></h1><p>Test network changes before they ship. A test environment for protocol upgrades, DevShards, inference flows, integrations and operational changes – before governance decisions or production rollout</p><div class="hero-actions"><a id="grafana-overview" class="button secondary" href="https://grafana.gonka-dev.net/d/gdc-overview/gonka-devnet-community-overview?orgId=1&amp;from=now-24h&amp;to=now&amp;timezone=utc&amp;kiosk" target="_blank" rel="noopener">Overview dashboard ↗</a><a id="grafana-network" class="button secondary" href="https://grafana.gonka-dev.net/d/gdc-network/gonka-devnet-network?orgId=1&amp;from=now-24h&amp;to=now&amp;timezone=utc&amp;kiosk" target="_blank" rel="noopener">Network dashboard ↗</a><a id="grafana-inference" class="button secondary" href="https://grafana.gonka-dev.net/d/gdc-inference/gonka-devnet-inference?orgId=1&amp;from=now-7d&amp;to=now&amp;timezone=utc&amp;kiosk" target="_blank" rel="noopener">Inference dashboard ↗</a><a id="grafana-chain" class="button secondary" href="https://grafana.gonka-dev.net/d/gdc-chain/gonka-devnet-chain?orgId=1&amp;from=now-6h&amp;to=now&amp;timezone=utc&amp;kiosk" target="_blank" rel="noopener">Chain dashboard ↗</a><a id="grafana-components" class="button secondary" href="https://grafana.gonka-dev.net/d/gdc-components/gonka-devnet-components?orgId=1&amp;from=now-24h&amp;to=now&amp;timezone=utc&amp;kiosk" target="_blank" rel="noopener">Components dashboard ↗</a></div></div>
+    </header>
+    <section class="summary" aria-label="Network summary">
+      <article><span>Chain ID</span><strong id="chain-id">–</strong></article>
+      <article><span id="model-label">Allocated models</span><ul id="model-id" class="model-list"><li>–</li></ul></article>
+      <article><span>Approved DevShards</span><ul id="devshard-versions" class="model-list"><li>–</li></ul></article>
+      <article><span>Latest height</span><strong id="best-height">–</strong></article>
+      <article><span>Largest voting share</span><strong id="power-share">–</strong></article>
+    </section>
+    <section id="network" class="network-section">
+      <div class="section-title"><div><span id="network-source" class="eyebrow">LIVE DEVNET</span><h2>Participant status</h2></div><time id="updated">Waiting for status refresh</time></div>
+      <div id="nodes" class="nodes compact" role="list" aria-label="Participant status Hosts by model"></div>
+    </section>
+    <section class="network-map-section" aria-labelledby="network-map-title">
+      <div class="section-title"><div><span class="eyebrow">OBSERVED NETWORK HOSTS</span><h2 id="network-map-title">Network node map</h2></div></div>
+      <div class="validator-map-frame">
+        <div class="validator-map-bar">
+          <ul class="validator-map-legend" aria-label="Validator status legend">
+            <li class="validator-map-legend--validating">Validating</li>
+            <li class="validator-map-legend--active">Active</li>
+            <li class="validator-map-legend--waiting">Wait</li>
+          </ul>
+          <dl class="validator-map-stats" aria-label="Map totals">
+            <div><dt>Hosts</dt><dd id="map-stat-hosts">–</dd></div>
+            <div><dt>Locations</dt><dd id="map-stat-locations">–</dd></div>
+            <div><dt>GPUs</dt><dd id="map-stat-gpus">–</dd></div>
+          </dl>
+        </div>
+        <div id="validator-map-shell" class="validator-map-shell">
+          <div id="validator-map" class="validator-map" aria-label="Interactive map of observed network hosts by approximate public IP location"></div>
+          <button id="validator-map-fullscreen" class="validator-map-fullscreen" type="button" aria-label="Open validator map fullscreen" aria-pressed="false">Fullscreen</button>
+        </div>
+      </div>
+    </section>
+    <section id="gateway-traffic" class="traffic" aria-live="polite">
+      <div class="section-title"><div><span class="eyebrow">LIVE GATEWAY LOAD</span><h2>Inference traffic</h2></div><time id="traffic-updated">Loading gateway metrics</time></div>
+      <div id="traffic-total" class="traffic-total"><span>Through all gateways</span><strong id="traffic-total-rps">–</strong><div id="traffic-share" class="traffic-share" aria-hidden="true"></div></div>
+      <div id="traffic-cards" class="traffic-cards"></div>
+    </section>
+  <footer>
+    <div class="footer-identity">
+      <a class="wordmark" href="#top">EXTERNAL TEST LAB</a>
+      <a id="site-revision" class="site-revision" href="https://github.com/paranjko/external-test-lab/tree/main/ops/site/web" target="_blank" rel="noopener">vsource</a>
+    </div>
+    <span>Public operational evidence</span>
+    <a href="https://github.com/users/paranjko/projects/1" target="_blank" rel="noopener">Task board ↗</a>
+    <a href="https://github.com/gonka-ai/gonka/discussions/1388" target="_blank" rel="noopener">Why this test lab exists ↗</a>
+    <a href="https://github.com/paranjko/external-test-lab/tree/main/reports/monthly" target="_blank" rel="noopener">Monthly reports ↗</a>
+    <a href="/status/">Status API</a>
+    <a id="footer-github" class="footer-github" href="https://github.com/paranjko/external-test-lab" target="_blank" rel="noopener" aria-label="External Test Lab repository">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0a8 8 0 0 0-2.53 15.59c.4.07.55-.17.55-.38v-1.49c-2.23.49-2.7-1.08-2.7-1.08-.36-.93-.89-1.18-.89-1.18-.73-.5.06-.49.06-.49.81.06 1.23.83 1.23.83.72 1.23 1.88.88 2.34.67.07-.52.28-.88.51-1.08-1.78-.2-3.65-.89-3.65-3.96 0-.88.31-1.59.83-2.15-.08-.2-.36-1.02.08-2.13 0 0 .68-.22 2.2.82A7.63 7.63 0 0 1 8 4.8c.68 0 1.36.09 2 .27 1.52-1.04 2.2-.82 2.2-.82.44 1.11.16 1.93.08 2.13.52.56.83 1.27.83 2.15 0 3.08-1.87 3.76-3.65 3.96.29.25.54.73.54 1.48v2.2c0 .21.14.46.55.38A8 8 0 0 0 8 0Z"/></svg>
+    </a>
+  </footer>
+  </main>
+  <script src="config.js"></script>
+  <script src="gateway-state.js"></script>
+  <script src="host-state.js"></script>
+  <script src="network-selection.js"></script>
+  <script src="network-observation-state.js"></script>
+  <script src="software-versions.js"></script>
+  <script src="site-build.js"></script>
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

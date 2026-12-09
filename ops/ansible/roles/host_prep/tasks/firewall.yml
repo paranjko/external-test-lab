@@ -37,7 +37,7 @@
 
 - name: Firewall scripts
   ansible.builtin.copy:
-    src: "{{ host_prep_runbook }}/{{ item }}.sh"
+    src: "{{ item }}.sh"
     dest: /usr/local/sbin/{{ item }}
     mode: "0755"
   loop: [gonka-firewall, gonka-firewall-rollback]

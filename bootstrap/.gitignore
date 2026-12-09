@@ -1,3 +1,0 @@
-# Persistent, empty advisory locks created by native bootstrap update.
-# Do not ignore journals or recovery files: interrupted updates need inspection.
-.gonkactl-*.lock

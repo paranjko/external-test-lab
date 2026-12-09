@@ -50,13 +50,13 @@ RAM: OS-visible GiB. Storage: capacity of the filesystem containing `/srv/dai`, 
 | `node10` | Intel Core i9-14900KF | 32 | 62.6 | 932 | `/` | 24.04 |
 | `node11` | Intel Core Processor (Broadwell, IBRS), KVM virtual CPU | 32 | 82.5 | 398 | `/` | 24.04 |
 
-node9 RAM: 26.9 GiB, below the [32 GB practical baseline](../net-deployment-runbook/ROLE-JOIN.md).
+node9 RAM: 26.9 GiB, below the [32 GB practical baseline](https://github.com/paranjko/external-test-lab/blob/7faf606885f2079ea1f588529c3416ae62540b3f/net-deployment-runbook/ROLE-JOIN.md).
 
 ## Model constraints
 
 Qualification locks: single GPU, BF16.
-[Qwen3-4B-Instruct-2507](../model/qwen3-4b-instruct-2507.lock): 25,000-token context.
-[Qwen2.5-7B-Instruct](../model/qwen2.5-7b-instruct.lock): 4,096-token context.
+[Qwen3-4B-Instruct-2507](https://github.com/paranjko/external-test-lab/blob/7faf606885f2079ea1f588529c3416ae62540b3f/model/qwen3-4b-instruct-2507.lock): 25,000-token context.
+[Qwen2.5-7B-Instruct](https://github.com/paranjko/external-test-lab/blob/7faf606885f2079ea1f588529c3416ae62540b3f/model/qwen2.5-7b-instruct.lock): 4,096-token context.
 
 | Hosts | 4B | 7B |
 |---|---|---|
@@ -71,10 +71,6 @@ node11: Docker command unavailable and `/srv/dai` absent at the 15 October SSH c
 node8: target-model load and PoC qualification pending.
 node1/node7: FP16 compatibility with BF16 validators unverified.
 No model-load or PoC tests were executed during this hardware check.
-
-## JOIN model selection
-
-`gdc host join` requires `--model=<model_id>` and accepts a local profile only when its source and revision match the current network registry and its `MODEL_MIN_VRAM_MIB` fits the detected GPU
 
 ## Verification commands
 
