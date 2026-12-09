@@ -76,17 +76,17 @@ Artifacts appear in this repository as the pilot milestones deliver them, per th
 | M1 | DevNet architecture note | [`devnet/architecture.md`](devnet/architecture.md) | published |
 | M1 | QA hiring | [`jobs/`](jobs/) | filled — 1 engineer |
 | M1 | Initial test strategy | [`testing/test-strategy.md`](testing/test-strategy.md) | published |
-| M1 | Node deployment runbook | [`net-deployment-runbook/`](net-deployment-runbook/) | published — `1.0.0-alpha.0` |
+| M1 | Node deployment runbook | [`net-deployment-runbook/`](https://github.com/paranjko/external-test-lab/tree/7faf606885f2079ea1f588529c3416ae62540b3f/net-deployment-runbook) | published — `1.0.0-alpha.0` |
 | M1→M2 | Monthly public report #1 | [`reports/monthly/2026-08-month-1.md`](reports/monthly/2026-08-month-1.md) | published |
 | M2 | Monthly public report #2 | [`reports/monthly/2026-09-month-2.md`](reports/monthly/2026-09-month-2.md) | published |
-| M2 | Join guide, regional layout | [`net-deployment-runbook/ROLE-JOIN.md`](net-deployment-runbook/ROLE-JOIN.md), [`devnet/regions.md`](devnet/regions.md) | published |
+| M2 | Join guide, regional layout | [`net-deployment-runbook/ROLE-JOIN.md`](https://github.com/paranjko/external-test-lab/blob/7faf606885f2079ea1f588529c3416ae62540b3f/net-deployment-runbook/ROLE-JOIN.md), [`devnet/regions.md`](devnet/regions.md) | published |
 | M2 | Smoke & regression checklists, live task board | [`testing/smoke-checklist.md`](testing/smoke-checklist.md), [`testing/regression-checklist.md`](testing/regression-checklist.md), [task board](https://github.com/users/paranjko/projects/1) | published — task board **live** |
 | M2 | Broker OpenAI host-compat + Responses adapter | [`broker-compat/`](broker-compat/) | published |
 | M2 | DevShard gateway 4.1.1 broker setup guide | [`broker-ops/`](broker-ops/) | published |
-| M2→M3 | External Host JOIN and recovery | [`net-deployment-runbook/ROLE-JOIN.md`](net-deployment-runbook/ROLE-JOIN.md) | JOIN, backup and restore verified for tested flows; further validation continues |
+| M2→M3 | External Host JOIN and recovery | [`net-deployment-runbook/ROLE-JOIN.md`](https://github.com/paranjko/external-test-lab/blob/7faf606885f2079ea1f588529c3416ae62540b3f/net-deployment-runbook/ROLE-JOIN.md) | JOIN, backup and restore verified for tested flows; further validation continues |
 | M3 | Monthly public report #3 | [`reports/monthly/2026-10-month-3.md`](reports/monthly/2026-10-month-3.md) | published |
 | M3 | Test automation scripts (smoke-level) | [`testing/gonka-check/`](testing/gonka-check/), [`testing/e2e.md`](testing/e2e.md) | published — scheduled execution in progress |
-| M3 | Incident log, participant onboarding guide | [`net-deployment-runbook/RECOVER-INCIDENT.md`](net-deployment-runbook/RECOVER-INCIDENT.md), [`ROLE-JOIN.md`](net-deployment-runbook/ROLE-JOIN.md) | recovery and onboarding guides published; incident-log consolidation in progress |
+| M3 | Incident log, participant onboarding guide | [`net-deployment-runbook/RECOVER-INCIDENT.md`](https://github.com/paranjko/external-test-lab/blob/7faf606885f2079ea1f588529c3416ae62540b3f/net-deployment-runbook/RECOVER-INCIDENT.md), [`ROLE-JOIN.md`](https://github.com/paranjko/external-test-lab/blob/7faf606885f2079ea1f588529c3416ae62540b3f/net-deployment-runbook/ROLE-JOIN.md) | recovery and onboarding guides published; incident-log consolidation in progress |
 | M4 | Monthly public report #4 | [`reports/monthly/2026-11-month-4.md`](reports/monthly/2026-11-month-4.md) | published |
 | M4 | Final reports, lessons learned, handoff package | `reports/`, `docs/` | planned |
 

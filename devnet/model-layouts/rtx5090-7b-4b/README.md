@@ -52,7 +52,7 @@ or restart consensus to change an ML layout.
 
 ## Host HTTPS prerequisite
 
-A pre-existing web server may occupy ports 80/443 while GDC's Caddy repeatedly fails.
+A pre-existing web server may occupy ports 80/443 while Caddy repeatedly fails.
 Check listener ownership and all active virtual hosts before changing services.
 Do not blindly disable nginx: it may serve unrelated applications. If its only
 configuration is a confirmed reject-all bootstrap placeholder, preserve its

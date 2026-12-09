@@ -5,7 +5,7 @@ seed endpoints. The optional `software` object declares the software to install
 for a **new node on that network**. It is reviewed data, not a report of what
 individual servers happen to run.
 
-Both repository validators accept old documents without `software`. When the
+Old documents without `software` remain valid. When the
 field is present, the complete software v1 object is required; `null`, an empty
 object, unknown fields and unsupported versions are errors.
 
@@ -93,17 +93,7 @@ consumer may retain its explicitly documented legacy selection method.
 `bootstrap.env` remains the existing network-endpoint projection; it deliberately
 does not flatten software into shell variables.
 
-## Validation and reading
-
-```bash
-make -C net-deployment-runbook test-network-bootstrap
-bash net-deployment-runbook/scripts/network-bootstrap.sh verify bootstrap.json
-bash net-deployment-runbook/scripts/network-bootstrap.sh software bootstrap.json
-```
-
-The last command returns only the validated software object as JSON. It fails
-with no stdout when software is absent or invalid. The Python validator exposes
-the same `software FILE` command. Neither command downloads or installs software.
+## Example
 
 [software-v1.json](examples/software-v1.json) is a synthetic conformance example:
 the domains, commits and checksums are placeholders, **not a deployable release**.
@@ -121,18 +111,15 @@ before publishing it for JOIN.
 
 The self-contained schema has one source:
 [`schema/v1.bootstrap.schema.json`](../schema/v1.bootstrap.schema.json).
-The [publisher](README.md) attests and delivers that exact file.
 
 Roll out readers **before** publishing documents containing software: old strict
-v1 readers reject unknown top-level fields. The readers in this change validate
-and expose software; installing it requires a consumer's explicit adapter.
-This publication change does not implement JOIN integration or a `gonkactl`
-installer. Do not publish the example.
+v1 readers reject unknown top-level fields. Installing software requires a
+consumer's explicit adapter. Do not publish the example.
 
 ## DevNet declaration
 
-The DevNet descriptor pins `v2026.10.06.lock` with the explicit community-lab,
-qwen3-0.6b and gdc-lab support layers. Its Core/DAPI runtime is `0.2.16-post1`;
+The DevNet descriptor pins the
+[`v2026.10.06` profile](https://github.com/paranjko/external-test-lab/blob/7faf606885f2079ea1f588529c3416ae62540b3f/net-deployment-runbook/profiles/releases/v2026.10.06.lock). Its Core/DAPI runtime is `0.2.16-post1`;
 MLNode is `3.0.16`. Container envelopes and operator CLI archives remain separate
 from runtime overrides
 
@@ -140,19 +127,3 @@ The declaration selects Qwen3-0.6B, CUDA and `linux/amd64`. It includes
 Compose hashes, Core/DAPI upgrade archives and their hashes, the operator CLI,
 and the supporting proxy/versiond images. It does not change on-chain approved
 DevShard versions or automatically upgrade existing Hosts.
-
-## GDC adapter boundary
-
-GDC requires the full source commits for Core/DAPI runtime readback. Its
-adapter supports the declared Qwen3-0.6B CUDA `linux/amd64` recipe and verifies
-the Compose hashes before provisioning. Unsupported recipes, platforms,
-accelerators and component roles fail rather than fall back to polling.
-Portable-image overrides are not accepted for this declaration.
-
-The adapter stages verified runtime bundles with their libraries and configures
-the single-Host proxy-router, two policy workers and versiond-router topology.
-On restart it preserves a later Cosmovisor `current` selection. DevShard
-approval remains on-chain. `--preflight` (also `--plan`) compiles the local
-profile without downloading runtime archives or changing a Host; ordinary
-JOIN still requires chain trust, a clean Host, signerless synchronization and
-runtime readback. Preflight is not validator-admission evidence.

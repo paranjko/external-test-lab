@@ -25,6 +25,4 @@ gh attestation verify install_inferenced.sh -R paranjko/external-test-lab
 sh install_inferenced.sh 0.2.15
 ```
 
-GDC's operator CLI remains profile-bound through `ensure-inferenced-cli.sh`, it does not call the generic installer without a version
-
 The HTTPS installer endpoint and protected publication still require their separate live acceptance, local offline tests do not prove either

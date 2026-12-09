@@ -48,4 +48,4 @@ The GPUs span Turing, Ampere, Ada and Blackwell, with 16–32 GB per device, all
 
 The stand supports protocol, DevShard, inference, JOIN/recovery and distributed-system testing. DevNet credentials are isolated from mainnet. Machine and container counts do not establish validator membership or workload qualification; use live observations for network state.
 
-Deployment commands, release profiles and operator roles are maintained in the [runbook](../net-deployment-runbook/README.md). Earlier topology and milestone results are recorded in the [monthly reports](../reports/monthly/).
+Host operations are in [`ops/ansible/`](../ops/ansible/). Earlier topology and milestone results are recorded in the [monthly reports](../reports/monthly/).
