@@ -14,6 +14,6 @@ Read only. Saves each gateway's accounting ledger once per epoch, so the ledger 
   gdc-node2:gateway-v61:/srv/gateway-v61/state/accounting.db | tee -a <out dir>/snapshots.log
 ```
 
-Each target is `ssh host:container:database path`. The epoch is read from the first target. It stops at the given UTC time or when `<out dir>/STOP` exists. A `WARN` line marks epochs that passed between two polls without a snapshot. Ports: `STATS_PORT` (19146), `METRICS_PORT` (18146); timing: `POLL` (900 s), `SETTLE` (2700 s).
+Each target is `ssh host:container:database path`. The epoch is read from the first target. It stops at the given UTC time or when `<out dir>/STOP` exists. A `WARN` line marks epochs that passed between two polls without a snapshot. Ports: `STATS_PORT` (19146), `METRICS_PORT` (18146); timing: `POLL` (900 s), `SETTLE` (2700 s). `EVERY=1` dumps at every poll instead of once per epoch; `FROM` (UTC) delays the start.
 
 Nothing is written on the hosts: the database is opened read only and the dump goes over ssh to the output directory.

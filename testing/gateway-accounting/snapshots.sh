@@ -14,6 +14,8 @@ STATS_PORT=${STATS_PORT:-19146}
 METRICS_PORT=${METRICS_PORT:-18146}
 POLL=${POLL:-900}
 SETTLE=${SETTLE:-2700}
+EVERY=${EVERY:-0}
+FROM=${FROM:-}
 
 END=$(python3 -c 'import sys,datetime;print(int(datetime.datetime.fromisoformat(sys.argv[1].replace("Z","+00:00")).timestamp()))' "$UNTIL") || usage
 mkdir -p "$OUT"
@@ -64,6 +66,12 @@ for line in c.iterdump():
 
 seen=$(current_epoch)
 [ -n "$seen" ] || { log "no epoch from $(host_of "${TARGETS[0]}"):$STATS_PORT"; exit 1; }
+if [ -n "$FROM" ]; then
+  start=$(python3 -c 'import sys,datetime;print(int(datetime.datetime.fromisoformat(sys.argv[1].replace("Z","+00:00")).timestamp()))' "$FROM") || usage
+  log "waiting for $FROM"
+  while [ "$(date +%s)" -lt "$start" ]; do sleep 30; done
+  seen=$(current_epoch)
+fi
 log "start, epoch $seen, until $UNTIL"
 snapshot "$seen"
 last=$seen changed=$(date +%s)
@@ -78,7 +86,7 @@ while [ "$(date +%s)" -lt "$END" ] && [ ! -f "$OUT/STOP" ]; do
     seen=$e changed=$(date +%s)
     log "epoch $e seen"
   fi
-  if [ "$seen" != "$last" ] && [ $(($(date +%s) - changed)) -ge "$SETTLE" ]; then
+  if [ "$EVERY" = 1 ] || { [ "$seen" != "$last" ] && [ $(($(date +%s) - changed)) -ge "$SETTLE" ]; }; then
     snapshot "$seen"
     last=$seen
   fi
