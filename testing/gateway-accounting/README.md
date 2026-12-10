@@ -1,0 +1,19 @@
+# Gateway accounting snapshots
+
+Read only. Saves each gateway's accounting ledger once per epoch, so the ledger can later be compared with the escrow settlements on chain. The gateway keeps the ledger and its stats API only for the last two epochs.
+
+| File | What |
+|---|---|
+| `snapshots.sh` | Per gateway host: a dump of `accounting.db` at start and about 45 min after each epoch switch, plus `events` and `participants` of the two previous epochs from the stats API. Every poll (15 min) one health line per host: restarts, start time, memory, RSS and `devshard_gateway_limit_rejections_total` |
+
+## Run
+
+```bash
+./snapshots.sh <out dir> 2026-12-11T12:00:00Z \
+  gdc-node0:gateway-v6:/srv/gateway-v6/state/accounting.db \
+  gdc-node2:gateway-v61:/srv/gateway-v61/state/accounting.db | tee -a <out dir>/snapshots.log
+```
+
+Each target is `ssh host:container:database path`. The epoch is read from the first target. It stops at the given UTC time or when `<out dir>/STOP` exists. A `WARN` line marks epochs that passed between two polls without a snapshot. Ports: `STATS_PORT` (19146), `METRICS_PORT` (18146); timing: `POLL` (900 s), `SETTLE` (2700 s).
+
+Nothing is written on the hosts: the database is opened read only and the dump goes over ssh to the output directory.
