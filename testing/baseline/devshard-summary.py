@@ -20,6 +20,9 @@ KEEP = re.compile(r'^(devshardd_request_duration_seconds_(bucket|sum|count)|devs
                   r'process_resident_memory_bytes|process_cpu_seconds_total|process_start_time_seconds)$')
 
 
+GAUGES = {"process_resident_memory_bytes", "process_start_time_seconds"}
+
+
 def ts(s):
     return dt.datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp()
 
@@ -114,6 +117,8 @@ def summarize(hosts, name, s, e, per_host):
                 if v != ver:
                     continue
                 pts = in_window(points, s, e)
+                if starts and pts and pts[0][0] > starts[0][0] and metric not in GAUGES:
+                    pts = [(max(t for t, _ in starts if t < pts[0][0]), 0.0)] + pts
                 if len(pts) < 2:
                     continue
                 lab = labels_dict(labels)
