@@ -54,10 +54,11 @@ def f(v):
 
 print(f"{run['model']}, run {run['run_id']}, dataset sha256 {run['dataset_sha256'][:12]}, "
       f"max_tokens {run['max_tokens'] or 'per row'}")
-print(f"{'gateway':<24} {'rps':>5} {'sent':>6} {'ok':>6} {'ok/s':>6} {'tok/s':>7} {'tok/req':>7} "
+w = max(24, *(len(r['target']) for r in rows))
+print(f"{'gateway':<{w}} {'rps':>5} {'sent':>6} {'ok':>6} {'ok/s':>6} {'tok/s':>7} {'tok/req':>7} "
       f"{'ttft50':>7} {'ttft95':>7} {'ttft99':>7} {'ans50':>7} {'ans95':>7} {'tot50':>7} {'tot95':>7} {'tot99':>7}  errors / finish")
 for r in rows:
-    print(f"{r['target']:<24} {r['target_rps']:>5g} {r['offered']:>6} {r['ok']:>6} {r['ok_rps']:>6} {r['out_tokens_per_s']:>7} "
+    print(f"{r['target']:<{w}} {r['target_rps']:>5g} {r['offered']:>6} {r['ok']:>6} {r['ok_rps']:>6} {r['out_tokens_per_s']:>7} "
           f"{(r['mean_out_tokens'] or 0):>7} {f(r['ttft_p50']):>7} {f(r['ttft_p95']):>7} {f(r['ttft_p99']):>7} "
           f"{f(r['answer_p50']):>7} {f(r['answer_p95']):>7} "
           f"{f(r['total_p50']):>7} {f(r['total_p95']):>7} {f(r['total_p99']):>7}  {r['errors'] or '-'} / {r['finish']}"

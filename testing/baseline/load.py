@@ -50,7 +50,11 @@ json.dump({"run_id": run_id, "base": args.base[0], "bases": args.base, "model": 
            "dataset_sha256": hashlib.sha256(raw).hexdigest(), "rows": len(rows), "stream": True},
           open(os.path.join(args.out, "run.json"), "w"), indent=2)
 lock = threading.Lock()
-in_flight = {u.netloc: 0 for u, _ in targets}
+def target_of(url):
+    return url.netloc + url.path.removesuffix("/v1/chat/completions")
+
+
+in_flight = {target_of(u): 0 for u, _ in targets}
 logs = {}
 ctx = ssl.create_default_context()
 
@@ -79,7 +83,7 @@ def body_for(n):
 
 def one(n, stage, body, row, url, key):
     now = time.time()
-    rec = {"n": n, "stage": stage, "target": url.netloc, "sent_at": sent_at(now), "model": args.model, "stream": True,
+    rec = {"n": n, "stage": stage, "target": target_of(url), "sent_at": sent_at(now), "model": args.model, "stream": True,
            "row": row, "max_tokens": body["max_tokens"], "start": now}
     t0 = time.monotonic()
     try:
@@ -151,7 +155,7 @@ def one(n, stage, body, row, url, key):
     rec["total_s"] = time.monotonic() - t0
     write(rec)
     with lock:
-        in_flight[url.netloc] -= 1
+        in_flight[target_of(url)] -= 1
 
 
 n = 0
@@ -168,12 +172,12 @@ for i, (rps, dur) in enumerate(stages):
         body, row = body_for(n)
         for url, key in targets:
             with lock:
-                full = in_flight[url.netloc] >= args.max_in_flight
+                full = in_flight[target_of(url)] >= args.max_in_flight
                 if not full:
-                    in_flight[url.netloc] += 1
+                    in_flight[target_of(url)] += 1
             if full:
                 now = time.time()
-                write({"n": n, "stage": i, "target": url.netloc, "sent_at": sent_at(now), "model": args.model,
+                write({"n": n, "stage": i, "target": target_of(url), "sent_at": sent_at(now), "model": args.model,
                        "start": now, "error": "dropped", "total_s": 0})
             else:
                 threading.Thread(target=one, args=(n, i, body, row, url, key), daemon=True).start()

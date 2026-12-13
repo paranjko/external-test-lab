@@ -47,20 +47,26 @@ print("restarts/started/status=" + (L[0] if L else "?"),
 }
 
 snapshot() {
-  local epoch=$1 ts t host db x
+  local epoch=$1 ts t host db x failed=()
   ts=$(date -u +%m%d-%H%M)
   for t in "${TARGETS[@]}"; do
     IFS=: read -r host _ db <<<"$t"
+    # One read transaction, so every table comes from the same database state.
     "${SSH[@]}" "$host" "python3 -c 'import sqlite3,sys
 c = sqlite3.connect(\"file:$db?mode=ro\", uri=True)
+c.execute(\"BEGIN\")
 for line in c.iterdump():
-    sys.stdout.write(line + \"\\n\")'" 2>/dev/null | gzip >"$OUT/$host-accounting-e$epoch-$ts.sql.gz"
+    sys.stdout.write(line + \"\\n\")'" 2>/dev/null | gzip >"$OUT/$host-accounting-e$epoch-$ts.sql.gz" || failed+=("$host:accounting")
     for x in $((epoch - 2)) $((epoch - 1)); do
-      "${SSH[@]}" "$host" "curl -s -m 30 127.0.0.1:$STATS_PORT/api/v1/epochs/$x/events" >"$OUT/$host-events-e$x-$ts.json" 2>/dev/null
-      "${SSH[@]}" "$host" "curl -s -m 30 127.0.0.1:$STATS_PORT/api/v1/epochs/$x/participants" >"$OUT/$host-participants-e$x-$ts.json" 2>/dev/null
+      "${SSH[@]}" "$host" "curl -sf -m 30 127.0.0.1:$STATS_PORT/api/v1/epochs/$x/events" >"$OUT/$host-events-e$x-$ts.json" 2>/dev/null || failed+=("$host:events-e$x")
+      "${SSH[@]}" "$host" "curl -sf -m 30 127.0.0.1:$STATS_PORT/api/v1/epochs/$x/participants" >"$OUT/$host-participants-e$x-$ts.json" 2>/dev/null || failed+=("$host:participants-e$x")
     done
   done
   local files=("$OUT"/*-"$ts"*)
+  if [ ${#failed[@]} -gt 0 ]; then
+    log "FAIL snapshot epoch $epoch, retry at next poll: ${failed[*]}"
+    return 1
+  fi
   log "snapshot epoch $epoch: ${#files[@]} files, $(du -ch "${files[@]}" | tail -1 | cut -f1)"
 }
 
@@ -73,8 +79,8 @@ if [ -n "$FROM" ]; then
   seen=$(current_epoch)
 fi
 log "start, epoch $seen, until $UNTIL"
-snapshot "$seen"
-last=$seen changed=$(date +%s)
+last="" changed=0
+snapshot "$seen" && last=$seen
 health
 while [ "$(date +%s)" -lt "$END" ] && [ ! -f "$OUT/STOP" ]; do
   sleep "$POLL"
@@ -87,8 +93,7 @@ while [ "$(date +%s)" -lt "$END" ] && [ ! -f "$OUT/STOP" ]; do
     log "epoch $e seen"
   fi
   if [ "$EVERY" = 1 ] || { [ "$seen" != "$last" ] && [ $(($(date +%s) - changed)) -ge "$SETTLE" ]; }; then
-    snapshot "$seen"
-    last=$seen
+    snapshot "$seen" && last=$seen
   fi
 done
 log "stop"
