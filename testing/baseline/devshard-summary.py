@@ -8,9 +8,9 @@ import argparse
 import collections
 import datetime as dt
 import glob
-import gzip
 import os
 import re
+import zlib
 
 LINE = re.compile(r'^([a-zA-Z_:][a-zA-Z0-9_:]*)(\{[^}]*\})?\s+(\S+)$')
 LABEL = re.compile(r'(\w+)="((?:[^"\\]|\\.)*)"')
@@ -24,28 +24,39 @@ def ts(s):
     return dt.datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc).timestamp()
 
 
+def lines(path):
+    """Lines of every complete gzip member; a member cut short by a kill is dropped."""
+    with open(path, "rb") as f:
+        d, text, rest = zlib.decompressobj(wbits=31), [], b""
+        while chunk := rest or f.read(1 << 16):
+            text.append(d.decompress(chunk))
+            rest = b""
+            if d.eof:
+                yield from b"".join(text).decode(errors="replace").splitlines()
+                d, text, rest = zlib.decompressobj(wbits=31), [], d.unused_data
+
+
 def load(path, windows):
     series = collections.defaultdict(list)
     binaries = collections.defaultdict(set)
-    with gzip.open(path, "rt", errors="replace") as f:
-        for line in f:
-            parts = line.rstrip("\n").split("\t", 2)
-            if len(parts) != 3 or not parts[0].isdigit():
-                continue
-            t, ver, rest = int(parts[0]), parts[1], parts[2]
-            if not any(s <= t <= e for _, s, e in windows):
-                continue
-            if rest.startswith("binary "):
-                binaries[ver].add(rest.split()[1][:12])
-                continue
-            m = LINE.match(rest)
-            if not m or not KEEP.match(m.group(1)):
-                continue
-            labels = tuple(sorted(LABEL.findall(m.group(2) or "")))
-            try:
-                series[(ver, m.group(1), labels)].append((t, float(m.group(3))))
-            except ValueError:
-                pass
+    for line in lines(path):
+        parts = line.rstrip("\n").split("\t", 2)
+        if len(parts) != 3 or not parts[0].isdigit():
+            continue
+        t, ver, rest = int(parts[0]), parts[1], parts[2]
+        if not any(s <= t <= e for _, s, e in windows):
+            continue
+        if rest.startswith("binary "):
+            binaries[ver].add(rest.split()[1][:12])
+            continue
+        m = LINE.match(rest)
+        if not m or not KEEP.match(m.group(1)):
+            continue
+        labels = tuple(sorted(LABEL.findall(m.group(2) or "")))
+        try:
+            series[(ver, m.group(1), labels)].append((t, float(m.group(3))))
+        except ValueError:
+            pass
     return series, binaries
 
 
@@ -53,10 +64,10 @@ def in_window(points, s, e):
     return sorted(p for p in points if s <= p[0] <= e)
 
 
-def increase(points):
+def increase(points, restarts=frozenset()):
     total = 0.0
-    for (_, a), (_, b) in zip(points, points[1:]):
-        total += b - a if b >= a else b
+    for (_, a), (t, b) in zip(points, points[1:]):
+        total += b if b < a or t in restarts else b - a
     return total
 
 
@@ -96,6 +107,9 @@ def summarize(hosts, name, s, e, per_host):
         rss, cpu, restarts, nhosts = {}, 0.0, 0, 0
         for host, (series, _) in sorted(hosts.items()):
             h = collections.Counter()
+            starts = sorted(p for (v, metric, _), points in series.items()
+                            if v == ver and metric == "process_start_time_seconds" for p in in_window(points, s, e))
+            restarted = frozenset(b[0] for a, b in zip(starts, starts[1:]) if b[1] != a[1])
             for (v, metric, labels), points in series.items():
                 if v != ver:
                     continue
@@ -107,25 +121,25 @@ def summarize(hosts, name, s, e, per_host):
                 if metric == "process_resident_memory_bytes":
                     h["rss"] = max(p[1] for p in pts) / 2**20
                 elif metric == "process_cpu_seconds_total":
-                    h["cpu"] = increase(pts) / (pts[-1][0] - pts[0][0])
+                    h["cpu"] = increase(pts, restarted) / (pts[-1][0] - pts[0][0])
                 elif metric == "process_start_time_seconds":
                     h["restarts"] += sum(1 for a, b in zip(pts, pts[1:]) if b[1] != a[1])
                 elif metric.startswith("devshardd_request_duration_seconds") and lab.get("operation") == "devshardd.inference":
                     if metric.endswith("_bucket"):
-                        inf_b[float(lab["le"])] += increase(pts)
+                        inf_b[float(lab["le"])] += increase(pts, restarted)
                     elif metric.endswith("_count"):
-                        h["inf_n"] += increase(pts)
+                        h["inf_n"] += increase(pts, restarted)
                     else:
-                        h["inf_sum"] += increase(pts)
+                        h["inf_sum"] += increase(pts, restarted)
                 elif metric.startswith("devshard_mlnode_call_seconds") and lab.get("path") == "execute" and lab.get("phase") == "total":
                     if metric.endswith("_bucket"):
-                        ml_b[float(lab["le"])] += increase(pts)
+                        ml_b[float(lab["le"])] += increase(pts, restarted)
                     elif metric.endswith("_count"):
-                        h["ml_n"] += increase(pts)
+                        h["ml_n"] += increase(pts, restarted)
                     else:
-                        h["ml_sum"] += increase(pts)
+                        h["ml_sum"] += increase(pts, restarted)
                 else:
-                    d = increase(pts)
+                    d = increase(pts, restarted)
                     if not d:
                         continue
                     if metric == "devshard_request_terminal_total" and lab.get("reason") != "ok":
