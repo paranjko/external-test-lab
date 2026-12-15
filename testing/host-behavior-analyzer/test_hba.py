@@ -200,6 +200,14 @@ class QuarantineTest(Fixture):
             problems = hba.check_event("cut-off", dict(ev, backoff_count=count), hold, None, None, s)
             self.assertEqual(problems == [], ok, (count, hold, problems))
 
+    def test_cut_off_bounds_follow_the_logged_milliseconds(self):
+        s = hba.settings_for({}, M)
+        ev = {"time": "2026-01-01T00:50:00Z", "reason": "consecutive_transport_faults"}
+        for count, hold, ok in ((3, 12800, True), (4, 20480, True), (6, 52428, True), (3, 12799, False),
+                                (3, 15360, True), (3, 15361, False)):
+            problems = hba.check_event("cut-off", dict(ev, backoff_count=count), hold, None, None, s)
+            self.assertEqual(problems == [], ok, (count, hold, problems))
+
     def test_end_duration_and_return(self):
         r = self.analysis().quarantine_rows()[0]
         self.assertEqual((r["host"], r["epoch"], r["window"], r["reason"], r["count"]),

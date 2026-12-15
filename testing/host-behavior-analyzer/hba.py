@@ -12,6 +12,7 @@ import datetime
 import glob
 import gzip
 import json
+import math
 import sys
 
 KINDS = ("outside", "PoC", "cPoC")
@@ -36,6 +37,7 @@ CUTOFF_MULTIPLIER = 1.6
 CUTOFF_JITTER = 0.2
 CUTOFF_REASONS = ("consecutive_transport_faults", "half_open_probe_failed")
 RESET_SLACK = 1.0  # the reset writes the return lines just before its own line
+EPSILON = 1e-6
 
 
 def second(t):
@@ -357,7 +359,7 @@ def check_event(mech, ev, hold, back, reset, s):
             problems.append(f"unknown reason {reason}")
         count = ev.get("ejection_count") or 0
         expected = min(s["perf_ejection_base_seconds"] * count, s["perf_ejection_max_seconds"]) * 1000
-        if hold != expected:
+        if abs(hold - expected) > EPSILON:
             problems.append(f"withheld {hold} ms, rule {expected:.0f} ms")
     else:
         if ev.get("reason") not in CUTOFF_REASONS:
@@ -368,7 +370,7 @@ def check_event(mech, ev, hold, back, reset, s):
         bases = [b for b in bases if b < top] + ([top] if base * CUTOFF_MULTIPLIER ** count >= top else [])
         if not bases:
             problems.append(f"backoff count {count} fits no cut-off")
-        elif not any(b <= hold <= b * (1 + CUTOFF_JITTER) for b in bases):
+        elif not any(math.floor(b + EPSILON) <= hold <= b * (1 + CUTOFF_JITTER) + EPSILON for b in bases):
             problems.append(f"cut off {hold} ms, rule {min(bases):.0f} ms plus up to 20 %")
     end = reset - RESET_SLACK if reset is not None else instant(ev["time"]) + hold / 1000
     if back is not None and instant(back) < end:
