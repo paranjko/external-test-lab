@@ -16,6 +16,8 @@ POLL=${POLL:-900}
 SETTLE=${SETTLE:-2700}
 EVERY=${EVERY:-0}
 FROM=${FROM:-}
+CHAIN_API=${CHAIN_API:-}
+EA=${EA:-$(dirname "$0")/../economic-auditor/ea.py}
 
 END=$(python3 -c 'import sys,datetime;print(int(datetime.datetime.fromisoformat(sys.argv[1].replace("Z","+00:00")).timestamp()))' "$UNTIL") || usage
 mkdir -p "$OUT"
@@ -33,16 +35,18 @@ health() {
   local t host container out
   for t in "${TARGETS[@]}"; do
     IFS=: read -r host container _ <<<"$t"
-    out=$("${SSH[@]}" "$host" "docker inspect -f '{{.RestartCount}} {{.State.StartedAt}} {{.State.Status}}' $container; docker stats --no-stream --format '{{.MemUsage}}' $container; curl -s -m 10 127.0.0.1:$METRICS_PORT/metrics | grep -E '^devshard_gateway_limit_rejections_total|^process_resident_memory_bytes'" 2>/dev/null)
+    out=$("${SSH[@]}" "$host" "docker inspect -f '{{.RestartCount}} {{.State.StartedAt}} {{.State.Status}} {{.Config.Image}} {{.Image}}' $container; docker stats --no-stream --format '{{.MemUsage}}' $container; curl -s -m 10 127.0.0.1:$METRICS_PORT/metrics | grep -E '^devshard_gateway_limit_rejections_total|^process_resident_memory_bytes'" 2>/dev/null)
     log "health $host $(printf '%s\n' "$out" | python3 -c '
 import sys
 L = sys.stdin.read().splitlines()
+F = L[0].split() if L else []
 rej = [l.split("{", 1)[1].replace("\"", "").replace("}", "") for l in L if l.startswith("devshard_gateway_limit_rejections_total")]
 rss = [l.split()[-1] for l in L if l.startswith("process_resident_memory_bytes")]
-print("restarts/started/status=" + (L[0] if L else "?"),
+print("restarts/started/status=" + (" ".join(F[:3]) or "?"),
       "| mem", L[1] if len(L) > 1 else "?",
       "| rss", "%.0fMiB" % (float(rss[0]) / 2**20) if rss else "?",
-      "| rejections", "; ".join(rej) or "none")')"
+      "| rejections", "; ".join(rej) or "none",
+      "| image", " ".join(F[3:5]) or "?")')"
   done
 }
 
@@ -70,6 +74,11 @@ for line in c.iterdump():
   log "snapshot epoch $epoch: ${#files[@]} files, $(du -ch "${files[@]}" | tail -1 | cut -f1)"
 }
 
+settlements() {
+  [ -n "$CHAIN_API" ] || return 0
+  log "settlements $(python3 "$EA" fetch "$OUT" --api "$CHAIN_API" 2>&1 | tail -1)"
+}
+
 seen=$(current_epoch)
 [ -n "$seen" ] || { log "no epoch from $(host_of "${TARGETS[0]}"):$STATS_PORT"; exit 1; }
 if [ -n "$FROM" ]; then
@@ -80,7 +89,7 @@ if [ -n "$FROM" ]; then
 fi
 log "start, epoch $seen, until $UNTIL"
 last="" changed=0
-snapshot "$seen" && last=$seen
+snapshot "$seen" && last=$seen && settlements
 health
 while [ "$(date +%s)" -lt "$END" ] && [ ! -f "$OUT/STOP" ]; do
   sleep "$POLL"
@@ -93,7 +102,8 @@ while [ "$(date +%s)" -lt "$END" ] && [ ! -f "$OUT/STOP" ]; do
     log "epoch $e seen"
   fi
   if [ "$EVERY" = 1 ] || { [ "$seen" != "$last" ] && [ $(($(date +%s) - changed)) -ge "$SETTLE" ]; }; then
-    snapshot "$seen" && last=$seen
+    snapshot "$seen" && last=$seen && settlements
   fi
 done
+settlements
 log "stop"
