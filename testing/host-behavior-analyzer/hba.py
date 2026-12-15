@@ -124,6 +124,7 @@ class Analysis:
         self.settings = settings
         self.log = {"lines": 0, "truncated": False, "first": None, "last": None}
         self.requests = {}
+        self.models = {}
         self.attempts = []
         self.sent = None
         self.events = []
@@ -143,6 +144,7 @@ class Analysis:
             msg = d.get("msg")
             place = self.cal.place(second(t))
             if msg == "request finished":
+                self.models[d.get("request")] = d.get("model") or "unknown"
                 if place:
                     self.requests[d.get("request")] = (d.get("model") or "unknown", place,
                                                        d.get("outcome"), d.get("error"))
@@ -216,7 +218,7 @@ class Analysis:
 
     def model_of(self, request, place):
         r = self.requests.get(request)
-        return (r[0], r[1]) if r else ("unknown", place)
+        return (r[0], r[1]) if r else (self.models.get(request, "unknown"), place)
 
     def request_rows(self, by_run=False):
         outcomes = collections.defaultdict(collections.Counter)

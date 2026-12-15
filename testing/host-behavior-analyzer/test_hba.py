@@ -165,6 +165,17 @@ class HostsTest(Fixture):
         rows = {r["host"]: r["failures_to_client"] for r in a.host_rows()}
         self.assertEqual(rows, {"hostAAAA": 0, "hostBBBB": 1})
 
+    def test_an_attempt_keeps_the_model_of_a_request_that_finished_after_the_run(self):
+        path = os.path.join(self.dir, "late.log")
+        with open(path, "w") as fh:
+            fh.write("\n".join([attempt("01:59:59", "r20", "hostAAAA", "won"),
+                                finished("02:00:01", "r20", "served")]) + "\n")
+        a = hba.Analysis(hba.Calendar(hba.load_windows(self.windows), TO))
+        a.read_gateway_log(path)
+        self.assertEqual([(r["host"], r["model"], r["epoch"]) for r in a.host_rows()], [("hostAAAA", M, 11)])
+        (row,) = a.request_rows()
+        self.assertEqual((row["model"], row["requests"], row["requests_with_attempts"]), (M, 0, 1))
+
     def test_an_unreadable_snapshot_is_skipped(self):
         broken = os.path.join(self.dir, "p-e10-c.json")
         open(broken, "w").close()
