@@ -1,6 +1,6 @@
 # Defect hunting methodology
 
-The search for defects that the client view of a build hides, on DevNet. The gateway and DevShard methodologies check a build as a client does: gateway retries hide host failures, and the accounting is compared with the chain by hand. This methodology adds what the hosts did, whether the money balances, and how a build stands a bad client and a dishonest host. The form of a step, the baseline and the common rules are in [README.md](README.md).
+The search for defects that the client view of a build hides, on DevNet. The gateway and DevShard methodologies check a build as a client does: gateway retries hide host failures, and a served request says nothing of the money. This methodology adds what the hosts did, whether the money balances, and how a build stands a bad client and a dishonest host. The form of a step, the baseline and the common rules are in [README.md](README.md).
 
 ## When to run
 
@@ -31,7 +31,7 @@ The search for defects that the client view of a build hides, on DevNet. The gat
 | 2 | Data collection | the whole run and one epoch after it | [snapshots.sh](../gateway-accounting/snapshots.sh), the gateway log stream of [remote-parallel.sh](../devshard-v6-load/remote-parallel.sh), [devshard-sample.sh](../baseline/devshard-sample.sh); by hand: the rows of step 2 marked so |
 | 3 | Load and attacks | by occasion | [load.py](../baseline/load.py), the [regression pack](../gateway-regression); the dishonest host proxy of [#402](https://github.com/paranjko/external-test-lab/issues/402) |
 | 4 | Host outcomes | after each epoch | [Host Behavior Analyzer](../host-behavior-analyzer) |
-| 5 | Money | after the epoch settles | by hand: the `accounting.db` dumps of [snapshots.sh](../gateway-accounting/snapshots.sh) against the settlements on chain; the Economic Auditor of [#401](https://github.com/paranjko/external-test-lab/issues/401) replaces it |
+| 5 | Money | after the epoch settles | [Economic Auditor](../economic-auditor) |
 | 6 | Comparison | after the run | by hand: the tables of steps 4 and 5 of both samples side by side; one report by [#403](https://github.com/paranjko/external-test-lab/issues/403) |
 | 7 | Report | not applicable | a comment in the issue of the check, by the fields of each step |
 
@@ -62,10 +62,10 @@ The search for defects that the client view of a build hides, on DevNet. The gat
 | Gateway accounting | `accounting.db` | once per epoch | yes |
 | Events and participants of an epoch | gateway stats API | once per epoch | yes |
 | Gateway health: restarts, memory, limiter refusals | `docker inspect`, `/metrics` | 15 min | yes |
-| Gateway image with digest | `docker inspect` | 15 min | by hand, at the start and after a restart |
+| Gateway image with its id | `docker inspect` | 15 min | yes |
 | Quarantine settings | `GET /v1/admin/settings` and the `GATEWAY_*` variables of the container | at the start and after a restart | by hand |
 | Gateway log | a stream off the host | all the time | yes, by the load scripts |
-| Escrow settlements | chain | after the settlement | by hand |
+| Escrow settlements | chain | after each snapshot | yes, with `CHAIN_API` set |
 | PoC and confirmation PoC windows | chain | the whole run | by hand |
 | DevShard processes on hosts | `devshard-sample.sh` | the whole run | yes |
 | Client answers | `load.py` records | the whole run | yes |
@@ -136,7 +136,7 @@ An event is `PASS` when its trigger and duration follow the rules under the sett
 | Gateway against chain | work cost in the gateway accounting = work cost of the settlement on chain | the same |
 | Who was paid, later | a host's payout against the work it delivered | an observation until a threshold is set |
 
-An escrow that worked in an epoch can settle later. Escrows seen only in the gateway or only on chain are counted apart.
+An escrow that worked in an epoch can settle later. Escrows seen only in the gateway or only on chain are counted apart. Each result names the build that served the escrow, `mixed` for two.
 
 ### 6. Comparison
 
