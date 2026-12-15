@@ -424,6 +424,9 @@ class Fetch(Run):
                          ("INCONCLUSIVE", 800, 535))
         self.assertEqual(self.one(r, "1")["status"], "PASS")
         self.assertEqual([e["escrow"] for e in self.audit(epochs=(534, 534))["escrows"]], ["1"])
+        r = self.audit(epochs=(535, 535))
+        self.assertEqual(([e["escrow"] for e in r["escrows"]], r["verdict"]), (["3", "4", "5"], "INCONCLUSIVE"))
+        self.assertEqual([e["escrow"] for e in self.audit(epochs=(535, 537))["escrows"]], ["2", "3", "4", "5"])
 
     def test_a_refused_request_is_an_error_and_saves_nothing(self):
         write_dump(self.run, "gw-accounting-e535-1210-1056.sql.gz", [escrow("1")])

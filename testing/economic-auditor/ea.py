@@ -274,17 +274,14 @@ def audit(run, builds_file=None, gateways=None, epochs=None):
     for host in sorted(dumps):
         if gateways and host not in gateways:
             continue
-        ids = {}
-        for d in dumps[host]:
-            for escrow, meta in d.escrows.items():
-                if not epochs or epochs[0] <= meta["epoch"] <= epochs[1]:
-                    ids[escrow] = meta["epoch"]
+        dumped = {e: meta["epoch"] for d in dumps[host] for e, meta in d.escrows.items()}
+        ids = {e: n for e, n in dumped.items() if not epochs or epochs[0] <= n <= epochs[1]}
         for escrow in sorted(ids, key=lambda e: (ids[e], int(e) if e.isdigit() else e)):
             escrows.append(audit_escrow(host, escrow, dumps[host], settlements.get(escrow), points.get(host, [])))
         moves += changes(host, dumps[host], set(ids))
-        creators = {c["creator"] for e in ids for c in (settlements.get(e) or {}).get("created", [])
-                    if c.get("creator") and str(c.get("epoch")) == str(ids[e])}
-        spanned = range(min(ids.values()), max(ids.values()) + 1) if ids else []
+        creators = {c["creator"] for e in dumped for c in (settlements.get(e) or {}).get("created", [])
+                    if c.get("creator") and str(c.get("epoch")) == str(dumped[e])}
+        spanned = range(min(dumped.values()), max(dumped.values()) + 1) if dumped else []
         for escrow, row in sorted(settlements.items(), key=lambda kv: (len(kv[0]), kv[0])):
             c = (row.get("created") or [{}])[0]
             epoch = int(c["epoch"]) if str(c.get("epoch", "")).isdigit() else None
