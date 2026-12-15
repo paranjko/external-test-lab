@@ -153,6 +153,18 @@ class HostsTest(Fixture):
         self.assertEqual(rows[("hostAAAA", "unknown", 10, "outside")]["attempts"], 1)
         self.assertNotIn(("hostAAAA", M, 11, "outside"), rows)
 
+    def test_the_last_attempt_is_found_by_time_not_by_text(self):
+        path = os.path.join(self.dir, "precision.log")
+        with open(path, "w") as fh:
+            fh.write("\n".join([attempt("00:20:00", "r7", "hostAAAA", "transport_error"),
+                                attempt("00:20:00.5", "r7", "hostBBBB", "empty_stream"),
+                                finished("00:20:01", "r7", "failed_before_first_byte",
+                                         error="every attempt failed")]) + "\n")
+        a = hba.Analysis(hba.Calendar(hba.load_windows(self.windows), TO))
+        a.read_gateway_log(path)
+        rows = {r["host"]: r["failures_to_client"] for r in a.host_rows()}
+        self.assertEqual(rows, {"hostAAAA": 0, "hostBBBB": 1})
+
     def test_misses_from_the_latest_snapshot_inside_the_run(self):
         rows = self.analysis().protocol_rows()
         self.assertEqual([(r["epoch"], r["misses"], r["invalid"]) for r in rows], [(10, 2, 1), (11, 4, 1)])
@@ -179,6 +191,14 @@ class QuarantineTest(Fixture):
         settings = {"perf_failure_rate_threshold": 0.5, "models": {M: {"perf_failure_rate_threshold": 0.05}}}
         self.assertEqual(self.statuses(settings)[1][1], "PASS")
         self.assertEqual(self.statuses({"perf_ejection_base_seconds": 20})[0][1], "FAIL")
+
+    def test_a_cut_off_takes_the_cap_only_when_its_count_reaches_it(self):
+        s = hba.settings_for({}, M)
+        ev = {"time": "2026-01-01T00:50:00Z", "reason": "consecutive_transport_faults"}
+        for count, hold, ok in ((1, 5600, True), (1, 60000, False), (6, 55000, True), (6, 60000, True),
+                                (6, 72000, True), (5, 60000, False), (7, 60000, True)):
+            problems = hba.check_event("cut-off", dict(ev, backoff_count=count), hold, None, None, s)
+            self.assertEqual(problems == [], ok, (count, hold, problems))
 
     def test_end_duration_and_return(self):
         r = self.analysis().quarantine_rows()[0]

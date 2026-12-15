@@ -231,7 +231,7 @@ class Analysis:
     def host_rows(self, by_run=False):
         acc = {}
         last = {}
-        for row in sorted(self.attempts, key=lambda a: a[0]):
+        for row in sorted(self.attempts, key=lambda a: instant(a[0])):
             t, place, request, host, terminal, first_token, gap, _ = row
             model, _ = self.model_of(request, place)
             key = (host, model) + self.group(place, by_run)
@@ -286,7 +286,7 @@ class Analysis:
     def quarantine_rows(self):
         launches, hosts = self.routing()
         rows = []
-        for ev in sorted(self.events, key=lambda d: d["time"]):
+        for ev in sorted(self.events, key=lambda d: instant(d["time"])):
             mech = "cut-off" if ev["msg"].startswith("host cut off") else "ejection"
             hold = ev.get("cut_off_for_ms") if mech == "cut-off" else ev.get("withheld_for_ms")
             start = instant(ev["time"])
@@ -363,9 +363,12 @@ def check_event(mech, ev, hold, back, reset, s):
         if ev.get("reason") not in CUTOFF_REASONS:
             problems.append(f"unknown reason {ev.get('reason')}")
         count = ev.get("backoff_count") or 0
-        top = s["host_cutoff_max_ms"]
-        bases = [top] + ([min(s["host_cutoff_ms"] * CUTOFF_MULTIPLIER ** (count - 1), top)] if count >= 1 else [])
-        if not any(b <= hold <= b * (1 + CUTOFF_JITTER) for b in bases):
+        top, base = s["host_cutoff_max_ms"], s["host_cutoff_ms"]
+        bases = [base * CUTOFF_MULTIPLIER ** (count - 1)] if count >= 1 else []
+        bases = [b for b in bases if b < top] + ([top] if base * CUTOFF_MULTIPLIER ** count >= top else [])
+        if not bases:
+            problems.append(f"backoff count {count} fits no cut-off")
+        elif not any(b <= hold <= b * (1 + CUTOFF_JITTER) for b in bases):
             problems.append(f"cut off {hold} ms, rule {min(bases):.0f} ms plus up to 20 %")
     end = reset - RESET_SLACK if reset is not None else instant(ev["time"]) + hold / 1000
     if back is not None and instant(back) < end:
