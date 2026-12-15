@@ -39,10 +39,10 @@ The list of changes selects the checks of steps 3 and 4. Unit tests, integration
 | 1 | Stand check | less than 1 | the public dashboards at [grafana.gonka-dev.net](https://grafana.gonka-dev.net) |
 | 2 | Rollout and smoke | 1 to 2 | the governance vote and, if the release needs it, the container update; the `smoke` group of the [regression pack](../gateway-regression) |
 | 3 | Functional checks of the changes | not fixed yet | the developers' manual test plan; no Lab checks yet |
-| 4 | Regression | not fixed yet | an automated pack in CI, not built yet; today by hand |
+| 4 | Regression | not fixed yet | by hand: the checks of the table of step 4 |
 | 5 | With the stable gateway | as in [gateway.md](gateway.md) | [gateway.md](gateway.md), steps 1 to 7 |
 | 6 | Load against the baseline | not fixed yet | [stand-load](../devshard-v6-load/stand-load), [remote-steps.sh](../devshard-v6-load/remote-steps.sh), [remote-soak.sh](../devshard-v6-load/remote-soak.sh), [remote-wrapper-watch.sh](../devshard-v6-load/remote-wrapper-watch.sh), [Host Behavior Analyzer](../host-behavior-analyzer) |
-| 7 | Report | not applicable | none yet; the report has no fixed form |
+| 7 | Report | not applicable | a comment in the test issue of the version, by the list of step 7 |
 
 All steps run on DevNet. The changes are checked first: they are the reason for the candidate. Once the regression pack is automated, steps 3 and 4 run in parallel.
 

@@ -23,7 +23,7 @@ Every step has the same fields:
 | Expected | the normal result; a threshold names its source |
 | Done when | the condition to move to the next step |
 
-The summary table of each methodology names the tool of every step: a script or checklist of this repository, or `none yet`.
+The summary table of each methodology names the tool of every step: a script or checklist of this repository, or how the step is done by hand.
 
 ## Baseline
 

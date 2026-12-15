@@ -27,13 +27,13 @@ The search for defects that the client view of a build hides, on DevNet. The gat
 
 | # | Step | Epochs | Tool |
 |---|---|---|---|
-| 1 | Run record | before the start | none yet |
-| 2 | Data collection | the whole run and one epoch after it | [snapshots.sh](../gateway-accounting/snapshots.sh), the gateway log stream of [remote-parallel.sh](../devshard-v6-load/remote-parallel.sh), [devshard-sample.sh](../baseline/devshard-sample.sh); the image, the quarantine settings and the settlements: none yet |
-| 3 | Load and attacks | by occasion | [load.py](../baseline/load.py), the [regression pack](../gateway-regression); dishonest host: none yet |
+| 1 | Run record | before the start | `run.md` in the run folder, by the table of step 1 |
+| 2 | Data collection | the whole run and one epoch after it | [snapshots.sh](../gateway-accounting/snapshots.sh), the gateway log stream of [remote-parallel.sh](../devshard-v6-load/remote-parallel.sh), [devshard-sample.sh](../baseline/devshard-sample.sh); by hand: the rows of step 2 marked so |
+| 3 | Load and attacks | by occasion | [load.py](../baseline/load.py), the [regression pack](../gateway-regression); the dishonest host proxy of [#402](https://github.com/paranjko/external-test-lab/issues/402) |
 | 4 | Host outcomes | after each epoch | [Host Behavior Analyzer](../host-behavior-analyzer) |
-| 5 | Money | after the epoch settles | Economic Auditor, not built yet |
-| 6 | Comparison | after the run | none yet |
-| 7 | Report | not applicable | none yet |
+| 5 | Money | after the epoch settles | by hand: the `accounting.db` dumps of [snapshots.sh](../gateway-accounting/snapshots.sh) against the settlements on chain; the Economic Auditor of [#401](https://github.com/paranjko/external-test-lab/issues/401) replaces it |
+| 6 | Comparison | after the run | by hand: the tables of steps 4 and 5 of both samples side by side; one report by [#403](https://github.com/paranjko/external-test-lab/issues/403) |
+| 7 | Report | not applicable | a comment in the issue of the check, by the fields of each step |
 
 ### 1. Run record
 
@@ -62,10 +62,10 @@ The search for defects that the client view of a build hides, on DevNet. The gat
 | Gateway accounting | `accounting.db` | once per epoch | yes |
 | Events and participants of an epoch | gateway stats API | once per epoch | yes |
 | Gateway health: restarts, memory, limiter refusals | `docker inspect`, `/metrics` | 15 min | yes |
-| Gateway image with digest | `docker inspect` | 15 min | no |
-| Quarantine settings | gateway admin API | at the start and after a restart | no |
+| Gateway image with digest | `docker inspect` | 15 min | by hand, at the start and after a restart |
+| Quarantine settings | `GET /v1/admin/settings` and the `GATEWAY_*` variables of the container | at the start and after a restart | by hand |
 | Gateway log | a stream off the host | all the time | yes, by the load scripts |
-| Escrow settlements | chain | after the settlement | no |
+| Escrow settlements | chain | after the settlement | by hand |
 | PoC and confirmation PoC windows | chain | the whole run | by hand |
 | DevShard processes on hosts | `devshard-sample.sh` | the whole run | yes |
 | Client answers | `load.py` records | the whole run | yes |
