@@ -22,14 +22,14 @@ A build that fixes a defect found by the Lab always runs the check of that defec
 | # | Step | Epochs | Tool |
 |---|---|---|---|
 | 1 | What changed | before the install | not needed |
-| 2 | Install and smoke | epoch 1 | the install instructions that come with the build; the smoke requests are sent by hand until the regression pack has them |
+| 2 | Install and smoke | epoch 1 | the install instructions that come with the build; the `smoke` group of the [regression pack](../gateway-regression) |
 | 3 | Checks of the changes | epoch 1 | made for the change |
-| 4 | Regression | epoch 1; the PoC start check in epoch 2 | an automated pack in CI, not built yet; today [stand-load](../devshard-v6-load/stand-load) for the cache check and [remote-one-token.py](../devshard-v6-load/remote-one-token.py) for hard prompts |
-| 5 | Load against the baseline | preliminary: epoch 2, whole; release: 6 to 12 | [stand-load](../devshard-v6-load/stand-load), [remote-parallel.sh](../devshard-v6-load/remote-parallel.sh), [remote-node-sampler.sh](../devshard-v6-load/remote-node-sampler.sh) |
+| 4 | Regression | epoch 1; the PoC start check in epoch 2 | the [regression pack](../gateway-regression), also run in CI; the accounting by [defect-hunting.md](defect-hunting.md), step 5 |
+| 5 | Load against the baseline | preliminary: epoch 2, whole; release: 6 to 12 | [stand-load](../devshard-v6-load/stand-load), [remote-parallel.sh](../devshard-v6-load/remote-parallel.sh), [remote-node-sampler.sh](../devshard-v6-load/remote-node-sampler.sh), [Host Behavior Analyzer](../host-behavior-analyzer) |
 | 6 | Stress | 1 | [remote-steps.sh](../devshard-v6-load/remote-steps.sh) |
 | 7 | Operational checks | 2 | [remote-wrapper-watch.sh](../devshard-v6-load/remote-wrapper-watch.sh) for the container state; no fault scenarios yet |
 
-All steps run on DevNet. The build under test runs on one node, the baseline build on a neighbour node. The changes are checked first: they are the reason for the build. Once the regression pack is automated, steps 3 and 4 run in parallel.
+All steps run on DevNet. The build under test and the baseline build run on one node, or on two nodes swapped halfway, with the same admission limit and load profile. The changes are checked first: they are the reason for the build. Steps 3 and 4 run in parallel.
 
 ### 1. What changed
 
@@ -72,7 +72,7 @@ The install is done by the instructions that come with the build. A build withou
 | Response cache | repeated requests with one key | cache hits, no errors |
 | Accounting, release build only | gateway accounting against the chain after escrow rotation and settlement: nonce count, payouts, refund | the numbers are equal |
 
-Each new confirmed defect adds a row. The accounting comparison has not been run so far.
+Each new confirmed defect adds a row.
 
 ### 5. Load against the baseline
 
@@ -88,6 +88,8 @@ Compared per gateway and model, inside and outside PoC and confirmation PoC wind
 - attempts per request and burned nonces;
 - memory, CPU and restarts;
 - empty host answers and how many reached the client.
+
+What each host did and the quarantine events: [defect-hunting.md](defect-hunting.md), step 4.
 
 ### 6. Stress
 
