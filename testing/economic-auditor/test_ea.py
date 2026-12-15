@@ -154,6 +154,24 @@ class Balance(Run):
         self.assertEqual(len(r["escrows"]), 1)
         self.assertEqual(r["escrows"][0]["balance"]["dump"], "2026-12-10T10:56:00Z")
 
+    def test_dump_year_is_the_nearest_to_its_last_update(self):
+        for name, updated, want in (("1231-2359", "2027-01-01T00:00:10Z", "2026-12-31T23:59:00Z"),
+                                    ("0101-0001", "2026-12-31T23:59:59Z", "2027-01-01T00:01:00Z")):
+            run = tempfile.mkdtemp()
+            self.addCleanup(shutil.rmtree, run)
+            write_dump(run, f"gw-accounting-e534-{name}.sql.gz",
+                       [escrow("1", retired=True, money={0: (1000, 600, 400)})], updated=updated)
+            self.assertEqual(self.one(ea.audit(run), "1")["balance"]["dump"], want)
+
+    def test_dumps_keep_their_order_over_new_year(self):
+        write_dump(self.run, "gw-accounting-e534-1231-2359.sql.gz",
+                   [escrow("1", money={0: (1000, 600, 400)}, costs={16: (500, 0, 1)})],
+                   updated="2026-12-31T23:58:30Z")
+        write_dump(self.run, "gw-accounting-e534-0101-0001.sql.gz",
+                   [escrow("1", retired=True, money={0: (1500, 900, 600)})], updated="2026-12-31T23:59:59Z")
+        e = self.one(self.audit(), "1")
+        self.assertEqual((e["balance"]["status"], e["balance"]["dump"]), ("PASS", "2027-01-01T00:01:00Z"))
+
     def test_cut_dump_is_skipped_and_named(self):
         write_dump(self.run, "gw-accounting-e535-1210-1056.sql.gz",
                    [escrow("1", retired=True, money={0: (1000, 700, 300)})])

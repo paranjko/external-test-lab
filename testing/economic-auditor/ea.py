@@ -49,11 +49,15 @@ class Dump:
         self.path, self.host = path, host
         updated = dict(conn.execute("select key, value from accounting_meta")).get("updated_at")
         m = DUMP.match(os.path.basename(path))
-        year = utc(updated).year if updated else datetime.datetime.fromtimestamp(os.path.getmtime(path)).year
-        self.time = datetime.datetime.strptime(f"{year}{m['md']}{m['hm']}", "%Y%m%d%H%M").replace(
-            tzinfo=datetime.timezone.utc)
-        if updated and self.time - utc(updated) > datetime.timedelta(days=180):
-            self.time = self.time.replace(year=year - 1)
+        ref = utc(updated) if updated else datetime.datetime.fromtimestamp(os.path.getmtime(path), datetime.timezone.utc)
+        times = []
+        for year in (ref.year - 1, ref.year, ref.year + 1):
+            try:
+                times.append(datetime.datetime.strptime(f"{year}{m['md']}{m['hm']}", "%Y%m%d%H%M").replace(
+                    tzinfo=datetime.timezone.utc))
+            except ValueError:
+                pass
+        self.time = min(times, key=lambda t: abs(t - ref))
         slots = collections.Counter(r[0] for r in conn.execute("select escrow_id from accounting_slots"))
         self.escrows = {
             r[0]: {"model": r[1], "epoch": r[2], "retired": bool(r[3]), "slots": slots.get(r[0], 0)}
