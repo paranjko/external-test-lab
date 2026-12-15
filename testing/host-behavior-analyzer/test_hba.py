@@ -165,6 +165,13 @@ class HostsTest(Fixture):
         rows = {r["host"]: r["failures_to_client"] for r in a.host_rows()}
         self.assertEqual(rows, {"hostAAAA": 0, "hostBBBB": 1})
 
+    def test_an_unreadable_snapshot_is_skipped(self):
+        broken = os.path.join(self.dir, "p-e10-c.json")
+        open(broken, "w").close()
+        a = self.analysis()
+        self.assertEqual(a.skipped, [broken])
+        self.assertEqual([(r["epoch"], r["misses"]) for r in a.protocol_rows()], [(10, 2), (11, 4)])
+
     def test_misses_from_the_latest_snapshot_inside_the_run(self):
         rows = self.analysis().protocol_rows()
         self.assertEqual([(r["epoch"], r["misses"], r["invalid"]) for r in rows], [(10, 2, 1), (11, 4, 1)])
@@ -274,7 +281,8 @@ class CliTest(Fixture):
             self.assertIn(header, text)
         with open(js) as fh:
             doc = json.load(fh)
-        self.assertEqual(sorted(doc), ["client", "hosts", "hosts_per_epoch", "log", "quarantine", "requests"])
+        self.assertEqual(sorted(doc), ["client", "hosts", "hosts_per_epoch", "log", "quarantine", "requests",
+                                       "skipped_snapshots"])
         self.assertEqual({r["epoch"] for r in doc["hosts"]}, {"all"})
 
 

@@ -130,6 +130,7 @@ class Analysis:
         self.returns = collections.defaultdict(list)
         self.resets = []
         self.participants = {}
+        self.skipped = []
         self.client = []
 
     def read_gateway_log(self, path):
@@ -161,9 +162,15 @@ class Analysis:
 
     def read_participants(self, paths):
         for path in paths:
-            with open(path) as fh:
-                doc = json.load(fh)
-            for p in doc.get("participants") or []:
+            try:
+                with open(path) as fh:
+                    doc = json.load(fh)
+                rows = doc.get("participants") or []
+            except (OSError, ValueError, AttributeError) as err:
+                self.skipped.append(path)
+                print(f"skipped {path}: {err}", file=sys.stderr)
+                continue
+            for p in rows:
                 key = (doc.get("epoch_index"), p.get("participant", "")[-8:], p.get("model"))
                 old = self.participants.get(key)
                 if old is None or (p.get("updated_at") or "") >= (old.get("updated_at") or ""):
@@ -410,6 +417,8 @@ def markdown(title, a, by_run):
     out += [f"Log lines {lg['lines']}, {lg['first']} to {lg['last']}"
             + (", the file ends early" if lg["truncated"] else "") + f". Epochs {a.cal.epochs[0][0]} to "
             f"{a.cal.epochs[-1][0]}, {a.cal.start} to {a.cal.end}.", ""]
+    if a.skipped:
+        out += [f"Unreadable participant snapshots, skipped: {', '.join(a.skipped)}.", ""]
     if a.client:
         out += ["## Client", "", "| Gateway | Model | Epoch | Window | Sent | Completed | First token p50 / p95, s "
                 "| Total p50 / p95, s | Refusals |", "|---|---|---|---|---|---|---|---|---|"]
@@ -477,7 +486,8 @@ def main(argv=None):
     sys.stdout.write(markdown(args.title, a, by_run))
     if args.json:
         with open(args.json, "w") as fh:
-            json.dump({"log": a.log, "client": a.client_rows(by_run), "requests": a.request_rows(by_run),
+            json.dump({"log": a.log, "skipped_snapshots": a.skipped, "client": a.client_rows(by_run),
+                       "requests": a.request_rows(by_run),
                        "hosts": a.host_rows(by_run),
                        "hosts_per_epoch": a.protocol_rows(by_run), "quarantine": a.quarantine_rows()}, fh, indent=1)
     return 0
