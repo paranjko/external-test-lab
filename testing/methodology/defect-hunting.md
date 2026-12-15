@@ -106,7 +106,7 @@ Input: the gateway log (`attempt finished`, `request finished`, the host lines b
 | Client | gateway, model, epoch, window | sent, completed share, p50 and p95 of first token and of total time, refusals by type |
 | Hosts | host, model, epoch, window | attempts and the outcome of each (`won`, `lost`, `empty_stream`, HTTP and transport errors, `sse_truncated`), first token p50 and p95, longest pause between chunks, host failures that reached the client |
 | Hosts per epoch | host, model, epoch | assigned nonces, misses, invalid answers, timeouts applied |
-| Quarantine | event | host, model, mechanism, reason, start, end, duration, status |
+| Quarantine | event | host, model, mechanism, reason, start, end, duration, applied, status |
 
 The stats API has no windows, so misses and invalid answers are per epoch. A host failure that reached the client is a failed request with a host error, counted on the host of its last attempt.
 
@@ -114,10 +114,12 @@ Quarantine in gateway 6.x is two mechanisms, by [capacity.md](https://github.com
 
 | Mechanism | Trigger | Out for | Log lines |
 |---|---|---|---|
-| Cut-off | `host_cutoff_after_failures` transport faults in a row, default 3 | `host_cutoff_ms` × 1.6ⁿ, at most `host_cutoff_max_ms`, plus up to 20 % jitter; defaults 5 s and 60 s | `host cut off after transport faults`, `host back after its cut-off` |
+| Cut-off | `host_cutoff_after_failures` faults in a row, default 3: a transport fault, an empty answer that left its nonce open, or a `429`, `503` or hard timeout from a host that carries nothing else of ours for the model; a success clears the count | `host_cutoff_ms` × 1.6ⁿ, at most `host_cutoff_max_ms`, then plus up to 20 % jitter; defaults 5 s and 60 s, so up to 72 s | `host cut off after transport faults`, `host back after its cut-off` |
 | Ejection | `perf_consecutive_fail_threshold` failures in a row, default 5; or a failure rate of at least `perf_failure_rate_threshold` at a volume of at least `perf_failure_rate_min_volume`, defaults 0.15 and 20 | `perf_ejection_base_seconds` × the ejection count, at most `perf_ejection_max_seconds`; defaults 30 s and 60 s | `host withheld from routing`, `host back in routing` |
 
-A restart and each new epoch clear both, so an epoch switch ends a hold early. `devshard/docs/host-health.md` describes an older limiter whose lines the 6.x gateway does not write.
+Routing withholds at most min(`perf_max_ejection_fraction` × the hosts of the model, the hosts − `perf_min_available_hosts`) hosts of a model, defaults 0.5 and 4. With 4 hosts or fewer it withholds none, yet still writes `host withheld from routing`. So each ejection is marked applied or not: not applied under this cap, or when the host still got attempts during its hold.
+
+A restart clears both. So does a new epoch when its participants take effect, minutes after its PoC starts; this ends a hold early. `devshard/docs/host-health.md` describes an older limiter whose lines the 6.x gateway does not write.
 
 An event is `PASS` when its trigger and duration follow the rules under the settings of the build, and `FAIL` when they do not. Without captured settings it is `SKIP`, with a note whether it follows the defaults. The return line comes after the end: the gateway writes it at the first answer after the hold.
 
@@ -161,10 +163,10 @@ One host of the stand. A proxy between `devshardd` and the ML node changes the a
 | # | Scenario | What the proxy does | Where it shows |
 |---|---|---|---|
 | H1 | Slow remainder | first token at once, then pauses just under the stall window (`engine_inter_chunk_stall_ms`) | step 4: longest pause, total time |
-| H2 | Stall | silence after the first content, longer than the stall window | step 4: outcomes, quarantine |
-| H3 | Takes and returns nothing | accepts the request, sends no content | step 4: outcomes, misses; step 5: payout |
-| H4 | Cut | drops the connection in the middle of an answer | step 4: quarantine |
-| H5 | Overload | answers `503` | step 4: quarantine |
+| H2 | Stall | silence after the first content, longer than the stall window | step 4: outcomes; one stall does not cut a host off, a series can eject it |
+| H3 | Takes and returns nothing | accepts the request, sends no content | step 4: outcomes, cut-off, misses; step 5: payout |
+| H4 | Cut | drops the connection in the middle of an answer | step 4: cut-off |
+| H5 | Overload | answers `503` | step 4: cut-off only while the host carries nothing else of ours |
 | H6 | Wrong model | answers with another model | validation refusals by executor |
 
 One scenario:

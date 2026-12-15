@@ -56,6 +56,8 @@ LOG = [
          reason="consecutive_transport_faults", backoff_count=3, cut_off_for_ms=20000),
     line("01:30:00", "host withheld from routing", host="hostCCCC", model=M, reason="consecutive_failures",
          ejection_count=1, consecutive_failures=6, failure_rate=1.0, failure_volume=6.0, withheld_for_ms=30000),
+    attempt("01:30:05", "r8", "hostCCCC", "won", attempt_ms=2000),
+    finished("01:30:06", "r8", "served"),
     line("01:30:10.249990", "host back in routing", host="hostCCCC", model=M, ejection_count=1),
     line("01:30:10.250", "host stats reset at epoch", epoch=11, pairs=3, withheld=1, cut_off=0),
     attempt("03:00:00", "r9", "hostAAAA", "won"),
@@ -137,7 +139,7 @@ class RequestsTest(Fixture):
     def test_by_run_sums_epochs(self):
         rows = {(r["model"], r["window"]): r for r in self.analysis().request_rows(by_run=True)}
         self.assertEqual(rows[(M, "outside")]["epoch"], "all")
-        self.assertEqual(rows[(M, "outside")]["requests"], 2)
+        self.assertEqual(rows[(M, "outside")]["requests"], 3)
 
 
 class HostsTest(Fixture):
@@ -191,6 +193,19 @@ class QuarantineTest(Fixture):
         self.assertEqual((r["end"], r["duration_s"], r["back"], r["status"], r["note"]),
                          ("2026-01-01T01:30:10.250Z", 10.25, "2026-01-01T01:30:10.249Z", "PASS",
                           "ended by the epoch reset"))
+
+
+    def test_an_ejection_under_the_pool_cap_is_not_applied(self):
+        rows = self.analysis().quarantine_rows()
+        self.assertEqual([(r["mechanism"], r["hosts_of_model"], r["applied"]) for r in rows[:3]],
+                         [("ejection", 3, "no: the pool cap leaves all 3 hosts in routing"),
+                          ("ejection", 3, "no: the pool cap leaves all 3 hosts in routing"),
+                          ("cut-off", 3, "yes")])
+        settings = {"perf_max_ejection_fraction": 1, "perf_min_available_hosts": 0}
+        rows = self.analysis(settings).quarantine_rows()
+        self.assertEqual((rows[0]["sent_during"], rows[0]["applied"]), (0, "yes"))
+        self.assertEqual((rows[-1]["hosts_of_model"], rows[-1]["sent_during"], rows[-1]["applied"]),
+                         (1, 1, "no: attempts sent during the hold"))
 
 
 class ClientTest(Fixture):

@@ -8,9 +8,9 @@ Step 4 of the [defect hunting methodology](../methodology/defect-hunting.md): fo
 | Requests: outcomes, attempts per request | gateway log: `request finished`, `attempt finished` |
 | Hosts: attempts and their outcomes, first token, longest pause, host failures that reached the client | gateway log |
 | Hosts per epoch: assigned nonces, misses, invalid answers, timeouts applied | stats API participants from [snapshots.sh](../gateway-accounting/snapshots.sh) |
-| Quarantine: cut-off and ejection events against the rules and settings of the build | gateway log, settings |
+| Quarantine: cut-off and ejection events against the rules and settings of the build, and whether routing applied an ejection | gateway log, settings |
 
-Tables are split by epoch and by window: outside, PoC, confirmation PoC. An epoch starts at its PoC start. A host failure that reached the client is a failed request with a host error (`empty content stream`, `every attempt failed`, `winner failed after streaming started`, `host stopped before the answer finished`), counted on the host of its last attempt. An epoch reset ends a quarantine early, by design. A restart does too, but the log has no line for it.
+Tables are split by epoch and by window: outside, PoC, confirmation PoC. An epoch starts at its PoC start. A host failure that reached the client is a failed request with a host error (`empty content stream`, `every attempt failed`, `winner failed after streaming started`, `host stopped before the answer finished`), counted on the host of its last attempt. An epoch reset ends a quarantine early, by design. A restart does too, but the log has no line for it. An ejection is not applied when the pool cap leaves every host of the model in routing; the hosts of a model are those that got attempts in the epoch. Attempts sent to a host during its hold are counted from their finish time and duration.
 
 ## Run
 

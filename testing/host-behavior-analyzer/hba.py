@@ -6,6 +6,7 @@ client records, the participants of the gateway stats API and the quarantine set
 See README.md.
 """
 import argparse
+import bisect
 import collections
 import datetime
 import glob
@@ -28,6 +29,8 @@ DEFAULTS = {
     "perf_failure_rate_min_volume": 20,
     "perf_ejection_base_seconds": 30,
     "perf_ejection_max_seconds": 60,
+    "perf_max_ejection_fraction": 0.5,
+    "perf_min_available_hosts": 4,
 }
 CUTOFF_MULTIPLIER = 1.6
 CUTOFF_JITTER = 0.2
@@ -41,7 +44,7 @@ def second(t):
 
 def instant(t):
     head, _, frac = t.rstrip("Z").partition(".")
-    base = datetime.datetime.strptime(head, "%Y-%m-%dT%H:%M:%S").replace(tzinfo=datetime.timezone.utc)
+    base = datetime.datetime.fromisoformat(head).replace(tzinfo=datetime.timezone.utc)
     return base.timestamp() + (float("0." + frac[:9]) if frac else 0.0)
 
 
@@ -120,6 +123,7 @@ class Analysis:
         self.log = {"lines": 0, "truncated": False, "first": None, "last": None}
         self.requests = {}
         self.attempts = []
+        self.sent = None
         self.events = []
         self.returns = collections.defaultdict(list)
         self.resets = []
@@ -142,7 +146,7 @@ class Analysis:
             elif msg == "attempt finished":
                 if place:
                     self.attempts.append((t, place, d.get("request"), d.get("host"), d.get("terminal"),
-                                          d.get("first_token_ms"), d.get("max_gap_ms")))
+                                          d.get("first_token_ms"), d.get("max_gap_ms"), d.get("attempt_ms")))
             elif msg in ("host cut off after transport faults", "host withheld from routing"):
                 if self.cal.start <= second(t) < self.cal.end:
                     self.events.append(dict(d))
@@ -228,7 +232,7 @@ class Analysis:
         acc = {}
         last = {}
         for row in sorted(self.attempts, key=lambda a: a[0]):
-            t, place, request, host, terminal, first_token, gap = row
+            t, place, request, host, terminal, first_token, gap, _ = row
             model, _ = self.model_of(request, place)
             key = (host, model) + self.group(place, by_run)
             a = acc.setdefault(key, {"terminals": collections.Counter(), "first": [], "gap": None, "to_client": 0})
@@ -264,7 +268,23 @@ class Analysis:
                  "misses": c["protocol_misses"], "invalid": c["protocol_invalid"],
                  "timeouts_applied": c["timeouts_applied"]} for k, c in sorted(acc.items(), key=sort_key)]
 
+    def routing(self):
+        """Launch times per host and model, and the hosts each model had in each epoch."""
+        if self.sent is None:
+            launches = collections.defaultdict(list)
+            hosts = collections.defaultdict(set)
+            for t, place, request, host, *_, took in self.attempts:
+                model, _ = self.model_of(request, place)
+                hosts[(model, place[0])].add(host)
+                if took is not None:
+                    launches[(host, model)].append(instant(t) - took / 1000)
+            for v in launches.values():
+                v.sort()
+            self.sent = (launches, hosts)
+        return self.sent
+
     def quarantine_rows(self):
+        launches, hosts = self.routing()
         rows = []
         for ev in sorted(self.events, key=lambda d: d["time"]):
             mech = "cut-off" if ev["msg"].startswith("host cut off") else "ejection"
@@ -289,12 +309,25 @@ class Analysis:
             end = None if stop is None else stamp(datetime.datetime.fromtimestamp(
                 stop, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f"))
             place = self.cal.place(second(ev["time"]))
+            s = settings_for(self.settings or DEFAULTS, ev.get("model"))
+            pool = len(hosts.get((ev.get("model"), place[0] if place else None), ()))
+            sent = None
+            if stop is not None:
+                times = launches.get((ev.get("host"), ev.get("model")), [])
+                sent = bisect.bisect_left(times, stop) - bisect.bisect_left(times, start)
+            if mech == "cut-off":
+                applied = "yes"
+            elif max(0, min(int(s["perf_max_ejection_fraction"] * pool), pool - s["perf_min_available_hosts"])) == 0:
+                applied = f"no: the pool cap leaves all {pool} hosts in routing"
+            else:
+                applied = "no: attempts sent during the hold" if sent else "yes"
             rows.append({"host": ev.get("host"), "model": ev.get("model"), "epoch": place[0] if place else None,
                          "window": place[1] if place else None, "mechanism": mech, "reason": ev.get("reason"),
                          "count": ev.get("backoff_count") if mech == "cut-off" else ev.get("ejection_count"),
                          "start": stamp(ev["time"]), "end": end,
                          "duration_s": None if stop is None else round(stop - start, 3),
-                         "back": stamp(back) if back else None, "status": status, "note": note})
+                         "back": stamp(back) if back else None, "hosts_of_model": pool,
+                         "sent_during": sent, "applied": applied, "status": status, "note": note})
         return rows
 
 
@@ -399,10 +432,12 @@ def markdown(title, a, by_run):
             out.append(f"| {r['host']} | {r['model']} | {r['epoch']} | {r['assigned_nonces']} | {r['misses']} | "
                        f"{r['invalid']} | {r['timeouts_applied']} |")
     out += ["", "## Quarantine", "", "| Host | Model | Epoch | Mechanism | Reason | Count | Start | End | Duration, s "
-            "| Back | Status | Note |", "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+            "| Back | Hosts of the model | Attempts sent during | Applied | Status | Note |",
+            "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in a.quarantine_rows():
         out.append(f"| {r['host']} | {r['model']} | {r['epoch']} | {r['mechanism']} | {r['reason']} | {r['count']} | "
-                   f"{r['start']} | {r['end']} | {fmt(r['duration_s'], 3)} | {fmt(r['back'])} | {r['status']} | "
+                   f"{r['start']} | {r['end']} | {fmt(r['duration_s'], 3)} | {fmt(r['back'])} | "
+                   f"{r['hosts_of_model']} | {fmt(r['sent_during'])} | {r['applied']} | {r['status']} | "
                    f"{r['note'] or '—'} |")
     return "\n".join(out) + "\n"
 
