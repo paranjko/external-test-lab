@@ -1,9 +1,10 @@
 # Test methodology for Community DevNet
 
-Two methodologies in one form:
+Three methodologies in one form:
 
 - [gateway.md](gateway.md): a new gateway build.
 - [devshard.md](devshard.md): a new DevShard version.
+- [defect-hunting.md](defect-hunting.md): what the client view hides: host outcomes, money, a bad client and a dishonest host. It runs inside the load steps of the other two and on its own.
 
 A gateway build can ship more often than a DevShard version. Each DevShard version ships with a stable gateway release, and the two are checked together.
 
