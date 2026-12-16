@@ -481,13 +481,18 @@ def fetch(run, api, opener=urllib.request.urlopen, now=None):
         if known and old.get("settled") and all(s.get("nonce") is not None for s in old["settled"]):
             return
         try:
-            created = [c if "create_devshard_fee" in c else dict(c, create_devshard_fee=create_fee_at(
-                api, c["height"], opener)) for c in old.get("created") or created_of(api, escrow, opener)]
+            created = old.get("created") or created_of(api, escrow, opener)
             settled = settled_of(api, escrow, opener)
         except (OSError, ValueError, KeyError) as err:
             print(f"escrow {escrow}: {err}", file=sys.stderr)
             count["errors"] += 1
             return
+        try:
+            created = [c if "create_devshard_fee" in c else dict(c, create_devshard_fee=create_fee_at(
+                api, c["height"], opener)) for c in created]
+        except (OSError, ValueError, KeyError) as err:
+            print(f"escrow {escrow}: creation fee: {err}", file=sys.stderr)
+            count["no fee"] += 1
         saved[escrow] = {"escrow_id": escrow, "read_at": read_at, "created": created, "settled": settled}
         out.write(json.dumps(saved[escrow], sort_keys=True) + "\n")
         out.flush()
@@ -514,7 +519,7 @@ def fetch(run, api, opener=urllib.request.urlopen, now=None):
                     count["chain only"] += 1
                     read(escrow, out)
     print(f"fetch: {count['read']} escrows read, {count['settled']} settled, "
-          f"{count['chain only']} only on chain, {count['errors']} errors")
+          f"{count['chain only']} only on chain, {count['no fee']} without creation fee, {count['errors']} errors")
     return 1 if count["errors"] else 0
 
 

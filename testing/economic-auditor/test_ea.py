@@ -381,14 +381,17 @@ class Selection(Run):
 class FakeChain:
     """Serves the chain REST API search like the real one: AND of event conditions, pages of at most `cap`."""
 
-    def __init__(self, txs, cap=100, create_fee="0"):
+    def __init__(self, txs, cap=100, create_fee="0", pruned=False):
         self.txs, self.cap, self.calls, self.create_fee, self.heights = txs, cap, [], create_fee, []
+        self.pruned = pruned
 
     def __call__(self, url, timeout):
         if isinstance(url, urllib.request.Request):
             height = url.get_header("X-cosmos-block-height")
             if not url.full_url.endswith("/chain-api/productscience/inference/inference/params") or not height:
                 raise urllib.error.HTTPError(url.full_url, 400, "bad request", {}, None)
+            if self.pruned:
+                raise urllib.error.HTTPError(url.full_url, 500, "version does not exist", {}, None)
             self.heights.append(height)
             return io.BytesIO(json.dumps({"params": {"devshard_escrow_params": {
                 "create_devshard_fee": self.create_fee, "fee_per_nonce": "10"}}}).encode())
@@ -513,6 +516,23 @@ class Fetch(Run):
             ea.fetch(self.run, self.API, opener=chain)
         self.assertEqual(chain.calls[:1], ["devshard_escrow_created.creator='gonka1g' AND "
                                            "devshard_escrow_created.epoch_index='534'"])
+
+    def test_without_params_at_the_creation_height_only_the_refund_is_open(self):
+        write_dump(self.run, "gw-accounting-e535-1210-1056.sql.gz",
+                   [escrow("11017", retired=True, slots=2, money={0: (6000, 4000, 2000), 1: (5000, 3000, 2000)})])
+        chain = FakeChain([
+            tx(790000, "devshard_escrow_created", {"escrow_id": "11017", "creator": "gonka1g", "amount": "10000",
+                                                   "epoch_index": "534", "model_id": MODEL}),
+            tx(800000, "devshard_escrow_settled", {"escrow_id": "11017", "total_payout": "7100", "fees": "100",
+                                                   "remainder": "2900"},
+               [{"escrow_id": "11017", "nonce": "10",
+                 "host_stats": [{"slot_id": 0, "cost": "4000"}, {"slot_id": 1, "cost": "3000"}]}])], pruned=True)
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(ea.fetch(self.run, self.API, opener=chain, now="2026-12-16T12:00:00Z"), 0)
+        self.assertIn("1 without creation fee", out.getvalue())
+        e = self.one(self.audit(), "11017")
+        self.assertEqual((e["chain"]["status"], e["nonces"]["status"], e["refund"]["status"]),
+                         ("PASS", "PASS", "INCONCLUSIVE"))
 
     def test_a_refused_request_is_an_error_and_saves_nothing(self):
         write_dump(self.run, "gw-accounting-e535-1210-1056.sql.gz", [escrow("1")])
