@@ -134,6 +134,8 @@ An event is `PASS` when its trigger and duration follow the rules under the sett
 |---|---|---|
 | Ledger balance | reserved cost = spent cost + refunded cost | `PASS`, `FAIL`, `PENDING` while not settled, `INCONCLUSIVE` without data |
 | Gateway against chain | work cost in the gateway accounting = work cost of the settlement on chain | the same |
+| Nonce count | the last nonce of the escrow in the gateway accounting = the nonce of the settlement | the same |
+| Refund | escrow amount − work cost − fees by the gateway accounting = refund of the settlement | the same |
 | Who was paid, later | a host's payout against the work it delivered | an observation until a threshold is set |
 
 An escrow that worked in an epoch can settle later. Escrows seen only in the gateway or only on chain are counted apart. Each result names the build that served the escrow, `mixed` for two.
