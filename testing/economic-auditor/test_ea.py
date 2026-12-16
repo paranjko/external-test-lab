@@ -11,6 +11,7 @@ import tempfile
 import unittest
 import urllib.error
 import urllib.parse
+import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ea  # noqa: E402
@@ -29,13 +30,16 @@ CREATE TABLE accounting_money (escrow_id TEXT NOT NULL, slot_id INTEGER NOT NULL
 CREATE TABLE accounting_costs (escrow_id TEXT NOT NULL, nonce INTEGER NOT NULL, reserved INTEGER NOT NULL,
   actual INTEGER NOT NULL, input_length INTEGER NOT NULL, max_tokens INTEGER NOT NULL, input INTEGER NOT NULL,
   output INTEGER NOT NULL, status INTEGER NOT NULL, PRIMARY KEY (escrow_id, nonce));
+CREATE TABLE accounting_service_nonces (escrow_id TEXT NOT NULL, slot_id INTEGER NOT NULL, purpose TEXT NOT NULL,
+  count INTEGER NOT NULL, PRIMARY KEY (escrow_id, slot_id, purpose));
 """
 MODEL = "Qwen/Qwen3-4B-Thinking-2507"
 INVALIDATED = 5
 
 
-def escrow(eid, epoch=534, retired=False, slots=16, money=None, costs=None):
-    return {"id": eid, "epoch": epoch, "retired": retired, "slots": slots, "money": money or {}, "costs": costs or {}}
+def escrow(eid, epoch=534, retired=False, slots=16, money=None, costs=None, latest=10, fee=10, finalize=0):
+    return {"id": eid, "epoch": epoch, "retired": retired, "slots": slots, "money": money or {}, "costs": costs or {},
+            "latest": latest, "fee": fee, "finalize": finalize}
 
 
 def write_dump(run, name, escrows, updated="2026-12-10T08:00:00Z"):
@@ -43,8 +47,11 @@ def write_dump(run, name, escrows, updated="2026-12-10T08:00:00Z"):
     c.executescript(SCHEMA)
     c.execute("insert into accounting_meta values ('schema_version', '10'), ('updated_at', ?)", (updated,))
     for e in escrows:
-        c.execute("insert into accounting_escrows values (?, ?, ?, 100, 1000, ?)",
-                  (e["id"], MODEL, e["epoch"], int(e["retired"])))
+        c.execute("insert into accounting_escrows values (?, ?, ?, ?, ?, ?)",
+                  (e["id"], MODEL, e["epoch"], e["latest"], e["fee"], int(e["retired"])))
+        for n in range(e["finalize"]):
+            c.execute("insert into accounting_service_nonces values (?, ?, 'finalize', 1)", (e["id"], n))
+        c.execute("insert into accounting_service_nonces values (?, 0, 'timeout', 3)", (e["id"],))
         for s in range(e["slots"]):
             c.execute("insert into accounting_slots values (?, ?, 'gonka1x')", (e["id"], s))
         for s, (r, a, f) in e["money"].items():
@@ -56,13 +63,14 @@ def write_dump(run, name, escrows, updated="2026-12-10T08:00:00Z"):
         f.write("\n".join(c.iterdump()) + "\n")
 
 
-def settlement(eid, payout, fees, costs=None, height=800732, created_epoch=534):
+def settlement(eid, payout, fees, costs=None, height=800732, created_epoch=534, nonce=10, create_fee=0):
     return {"escrow_id": eid, "read_at": "2026-12-10T12:00:00Z",
             "created": [{"height": "790000", "time": "2026-12-10T08:10:00Z", "txhash": "C" * 64,
-                         "epoch": str(created_epoch), "creator": "gonka1g", "model_id": MODEL, "amount": "10000"}],
+                         "epoch": str(created_epoch), "creator": "gonka1g", "model_id": MODEL, "amount": "10000",
+                         "create_devshard_fee": str(create_fee)}],
             "settled": [] if payout is None else [{
                 "height": str(height), "time": "2026-12-10T10:20:27Z", "txhash": "S" * 64, "settler": "gonka1g",
-                "total_payout": str(payout), "fees": str(fees), "remainder": "0",
+                "total_payout": str(payout), "fees": str(fees), "remainder": str(10000 - payout), "nonce": str(nonce),
                 "host_costs": {str(k): str(v) for k, v in (costs or {}).items()}}]}
 
 
@@ -200,6 +208,8 @@ class Chain(Run):
         e = self.one(r, "1")
         self.assertEqual((e["balance"]["status"], e["chain"]["status"], e["chain"]["difference"]), ("PASS", "FAIL", 200))
         self.assertEqual([s["chain_difference"] for s in e["slots"]], [200, 0])
+        self.assertEqual((e["nonces"]["status"], e["refund"]["status"], e["refund"]["difference"],
+                          e["refund"]["fee_difference"]), ("PASS", "FAIL", -200, 0))
         self.assertEqual(r["verdict"], "FAIL")
 
     def test_not_settled_is_pending_and_keeps_the_balance_fail(self):
@@ -207,6 +217,7 @@ class Chain(Run):
         self.chain(settlement("1", payout=None, fees=0))
         e = self.one(self.audit(), "1")
         self.assertEqual((e["balance"]["status"], e["chain"]["status"], e["status"]), ("FAIL", "PENDING", "FAIL"))
+        self.assertEqual((e["nonces"]["status"], e["refund"]["status"]), ("PENDING", "PENDING"))
 
     def test_settled_twice_is_inconclusive(self):
         self.final({0: (6000, 4000, 2000)})
@@ -227,6 +238,43 @@ class Chain(Run):
         e = self.one(self.audit(), "1")
         self.assertEqual((e["chain"]["status"], e["chain"]["chain_work"]), ("PENDING", 900))
         self.assertIn("not final in the last dump, 2026-12-10T09:57:00Z", e["chain"]["note"])
+
+    def test_nonce_count_differs(self):
+        self.final({0: (6000, 4000, 2000), 1: (5000, 3000, 2000)})
+        self.chain(settlement("1", payout=7100, fees=100, costs={0: 4000, 1: 3000}, nonce=12))
+        e = self.one(self.audit(), "1")
+        self.assertEqual((e["nonces"]["status"], e["nonces"]["difference"], e["chain"]["status"], e["status"]),
+                         ("FAIL", -2, "PASS", "FAIL"))
+
+    def test_refund_counts_the_creation_fee_and_no_finalize_nonce(self):
+        write_dump(self.run, "gw-accounting-e535-1210-1056.sql.gz",
+                   [escrow("1", retired=True, slots=2, money={0: (6000, 4000, 2000), 1: (5000, 3000, 2000)},
+                           latest=12, finalize=2)])
+        self.chain(settlement("1", payout=7130, fees=130, costs={0: 4000, 1: 3000}, nonce=12, create_fee=30))
+        e = self.one(self.audit(), "1")
+        self.assertEqual((e["refund"]["status"], e["refund"]["gateway_fees"], e["refund"]["chain_refund"], e["status"]),
+                         ("PASS", 130, 2870, "PASS"))
+
+    def test_refund_fails_on_fees_the_gateway_did_not_count(self):
+        write_dump(self.run, "gw-accounting-e535-1210-1056.sql.gz",
+                   [escrow("1", retired=True, slots=2, money={0: (6000, 4000, 2000), 1: (5000, 3000, 2000)},
+                           latest=12, finalize=4)])
+        self.chain(settlement("1", payout=7130, fees=130, costs={0: 4000, 1: 3000}, nonce=12, create_fee=30))
+        r = self.audit()
+        e = self.one(r, "1")
+        self.assertEqual((e["chain"]["status"], e["nonces"]["status"], e["refund"]["status"],
+                          e["refund"]["difference"], e["refund"]["fee_difference"]), ("PASS", "PASS", "FAIL", 20, -20))
+        self.assertIn("| FAIL +20 (fees -20) |", ea.markdown(r))
+
+    def test_settlement_saved_without_nonce_and_creation_fee(self):
+        self.final({0: (6000, 4000, 2000), 1: (5000, 3000, 2000)})
+        row = settlement("1", payout=7100, fees=100, costs={0: 4000, 1: 3000})
+        del row["settled"][0]["nonce"], row["created"][0]["create_devshard_fee"]
+        self.chain(row)
+        e = self.one(self.audit(), "1")
+        self.assertEqual((e["chain"]["status"], e["nonces"]["status"], e["refund"]["status"], e["status"]),
+                         ("PASS", "INCONCLUSIVE", "INCONCLUSIVE", "INCONCLUSIVE"))
+        self.assertIn("run fetch again", e["nonces"]["note"])
 
     def test_latest_saved_line_wins(self):
         self.final({0: (6000, 4000, 2000)})
@@ -333,10 +381,20 @@ class Selection(Run):
 class FakeChain:
     """Serves the chain REST API search like the real one: AND of event conditions, pages of at most `cap`."""
 
-    def __init__(self, txs, cap=100):
-        self.txs, self.cap, self.calls = txs, cap, []
+    def __init__(self, txs, cap=100, create_fee="0", pruned=False):
+        self.txs, self.cap, self.calls, self.create_fee, self.heights = txs, cap, [], create_fee, []
+        self.pruned = pruned
 
     def __call__(self, url, timeout):
+        if isinstance(url, urllib.request.Request):
+            height = url.get_header("X-cosmos-block-height")
+            if not url.full_url.endswith("/chain-api/productscience/inference/inference/params") or not height:
+                raise urllib.error.HTTPError(url.full_url, 400, "bad request", {}, None)
+            if self.pruned:
+                raise urllib.error.HTTPError(url.full_url, 500, "version does not exist", {}, None)
+            self.heights.append(height)
+            return io.BytesIO(json.dumps({"params": {"devshard_escrow_params": {
+                "create_devshard_fee": self.create_fee, "fee_per_nonce": "10"}}}).encode())
         parts = urllib.parse.urlsplit(url)
         q = urllib.parse.parse_qs(parts.query)
         if parts.path != "/chain-api/cosmos/tx/v1beta1/txs" or sorted(q) != ["limit", "page", "query"]:
@@ -373,7 +431,7 @@ class Fetch(Run):
                    [escrow("11017", retired=True, slots=2, money={0: (6000, 4000, 2000), 1: (5000, 3000, 2000)}),
                     escrow("11018", epoch=535)])
         msg = {"@type": "/inference.inference.MsgSettleDevshardEscrow", "escrow_id": "11017", "fees": "100",
-               "host_stats": [{"slot_id": 0, "cost": "4000"}, {"slot_id": 1, "cost": "3000"}]}
+               "nonce": "10", "host_stats": [{"slot_id": 0, "cost": "4000"}, {"slot_id": 1, "cost": "3000"}]}
         chain = FakeChain([
             tx(790000, "devshard_escrow_created", {"escrow_id": "11017", "creator": "gonka1g", "amount": "10000",
                                                    "epoch_index": "534", "model_id": MODEL}),
@@ -388,6 +446,9 @@ class Fetch(Run):
         saved = ea.read_settlements(self.run)
         self.assertEqual(saved["11017"]["settled"][0]["host_costs"], {"0": "4000", "1": "3000"})
         self.assertEqual(saved["11017"]["created"][0]["epoch"], "534")
+        self.assertEqual((saved["11017"]["settled"][0]["nonce"], saved["11017"]["created"][0]["create_devshard_fee"]),
+                         ("10", "0"))
+        self.assertEqual(chain.heights, ["790000", "799000"])
         self.assertEqual(saved["11018"]["settled"], [])
         e = self.one(self.audit(), "11017")
         self.assertEqual((e["status"], e["chain"]["chain_work"]), ("PASS", 7000))
@@ -407,12 +468,14 @@ class Fetch(Run):
                     escrow("2", epoch=536)])
 
         def created(eid, epoch, creator="gonka1g"):
-            return tx(int(eid) * 10, "devshard_escrow_created",
-                      {"escrow_id": eid, "creator": creator, "epoch_index": str(epoch), "model_id": MODEL})
+            return tx(int(eid) * 10, "devshard_escrow_created", {"escrow_id": eid, "creator": creator, "amount": "10000",
+                                                                  "epoch_index": str(epoch), "model_id": MODEL})
         chain = FakeChain([created("1", 534), created("2", 536), created("3", 535), created("4", 535),
                            created("5", 535), created("6", 535, creator="gonka1other"),
                            tx(800, "devshard_escrow_settled", {"escrow_id": "3", "total_payout": "900", "fees": "100"}),
-                           tx(801, "devshard_escrow_settled", {"escrow_id": "1", "total_payout": "700", "fees": "100"})],
+                           tx(801, "devshard_escrow_settled",
+                              {"escrow_id": "1", "total_payout": "700", "fees": "100", "remainder": "9300"},
+                              [{"escrow_id": "1", "nonce": "10", "host_stats": [{"slot_id": 0, "cost": "600"}]}])],
                           cap=2)
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(ea.fetch(self.run, self.API, opener=chain, now="2026-12-10T13:00:00Z"), 0)
@@ -422,11 +485,54 @@ class Fetch(Run):
         self.assertEqual(sorted(only), ["3", "4", "5"])
         self.assertEqual((only["3"]["status"], only["3"]["chain"]["chain_work"], only["3"]["epoch"]),
                          ("INCONCLUSIVE", 800, 535))
+        self.assertEqual((only["3"]["nonces"]["status"], only["3"]["refund"]["status"]), ("INCONCLUSIVE",) * 2)
         self.assertEqual(self.one(r, "1")["status"], "PASS")
         self.assertEqual([e["escrow"] for e in self.audit(epochs=(534, 534))["escrows"]], ["1"])
         r = self.audit(epochs=(535, 535))
         self.assertEqual(([e["escrow"] for e in r["escrows"]], r["verdict"]), (["3", "4", "5"], "INCONCLUSIVE"))
         self.assertEqual([e["escrow"] for e in self.audit(epochs=(535, 537))["escrows"]], ["2", "3", "4", "5"])
+
+    def test_a_settlement_saved_without_nonce_is_read_again(self):
+        write_dump(self.run, "gw-accounting-e535-1210-1056.sql.gz",
+                   [escrow("11017", retired=True, slots=2, money={0: (6000, 4000, 2000), 1: (5000, 3000, 2000)})])
+        old = settlement("11017", payout=7100, fees=100, costs={0: 4000, 1: 3000})
+        del old["settled"][0]["nonce"], old["created"][0]["create_devshard_fee"]
+        self.chain(old)
+        chain = FakeChain([
+            tx(790000, "devshard_escrow_created", {"escrow_id": "11017", "creator": "gonka1g", "amount": "10000",
+                                                   "epoch_index": "534", "model_id": MODEL}),
+            tx(800000, "devshard_escrow_settled", {"escrow_id": "11017", "total_payout": "7100", "fees": "100",
+                                                   "remainder": "2900"},
+               [{"escrow_id": "11017", "nonce": "10",
+                 "host_stats": [{"slot_id": 0, "cost": "4000"}, {"slot_id": 1, "cost": "3000"}]}])])
+        self.assertEqual(self.one(self.audit(), "11017")["status"], "INCONCLUSIVE")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(ea.fetch(self.run, self.API, opener=chain, now="2026-12-16T12:00:00Z"), 0)
+        self.assertEqual(chain.heights, ["790000"])
+        self.assertNotIn("devshard_escrow_created.escrow_id='11017'", chain.calls)
+        self.assertEqual(self.one(self.audit(), "11017")["status"], "PASS")
+        chain.calls.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            ea.fetch(self.run, self.API, opener=chain)
+        self.assertEqual(chain.calls[:1], ["devshard_escrow_created.creator='gonka1g' AND "
+                                           "devshard_escrow_created.epoch_index='534'"])
+
+    def test_without_params_at_the_creation_height_only_the_refund_is_open(self):
+        write_dump(self.run, "gw-accounting-e535-1210-1056.sql.gz",
+                   [escrow("11017", retired=True, slots=2, money={0: (6000, 4000, 2000), 1: (5000, 3000, 2000)})])
+        chain = FakeChain([
+            tx(790000, "devshard_escrow_created", {"escrow_id": "11017", "creator": "gonka1g", "amount": "10000",
+                                                   "epoch_index": "534", "model_id": MODEL}),
+            tx(800000, "devshard_escrow_settled", {"escrow_id": "11017", "total_payout": "7100", "fees": "100",
+                                                   "remainder": "2900"},
+               [{"escrow_id": "11017", "nonce": "10",
+                 "host_stats": [{"slot_id": 0, "cost": "4000"}, {"slot_id": 1, "cost": "3000"}]}])], pruned=True)
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(ea.fetch(self.run, self.API, opener=chain, now="2026-12-16T12:00:00Z"), 0)
+        self.assertIn("1 without creation fee", out.getvalue())
+        e = self.one(self.audit(), "11017")
+        self.assertEqual((e["chain"]["status"], e["nonces"]["status"], e["refund"]["status"]),
+                         ("PASS", "PASS", "INCONCLUSIVE"))
 
     def test_a_refused_request_is_an_error_and_saves_nothing(self):
         write_dump(self.run, "gw-accounting-e535-1210-1056.sql.gz", [escrow("1")])

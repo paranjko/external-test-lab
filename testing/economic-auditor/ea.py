@@ -59,9 +59,13 @@ class Dump:
                 pass
         self.time = min(times, key=lambda t: abs(t - ref))
         slots = collections.Counter(r[0] for r in conn.execute("select escrow_id from accounting_slots"))
+        finalize = dict(conn.execute("select escrow_id, sum(count) from accounting_service_nonces "
+                                     "where purpose = 'finalize' group by escrow_id"))
         self.escrows = {
-            r[0]: {"model": r[1], "epoch": r[2], "retired": bool(r[3]), "slots": slots.get(r[0], 0)}
-            for r in conn.execute("select escrow_id, model, creation_epoch, retired from accounting_escrows")
+            r[0]: {"model": r[1], "epoch": r[2], "retired": bool(r[3]), "slots": slots.get(r[0], 0),
+                   "latest_nonce": r[4], "fee_per_nonce": r[5], "finalize_nonces": finalize.get(r[0], 0)}
+            for r in conn.execute("select escrow_id, model, creation_epoch, retired, latest_nonce, fee_per_nonce "
+                                  "from accounting_escrows")
         }
         self.money = collections.defaultdict(dict)
         for e, slot, reserved, actual, refunded in conn.execute(
@@ -184,39 +188,61 @@ def audit_escrow(host, escrow, dumps, chain_row, points):
                     note=f"{open_nonces} nonces still open" if open_nonces else "the escrow is not retired yet")
 
     chain, reason = chain_side(chain_row, meta["epoch"])
-    eco2 = {}
-    spent = sum(s["spent"] for s in slots)
-    if chain is None:
-        eco2.update(status="INCONCLUSIVE", note=reason)
-    elif not chain["settled"]:
-        eco2.update(status="PENDING", note=f"not settled on chain at {chain['read_at']}")
-    elif len(chain["settled"]) > 1:
-        eco2.update(status="INCONCLUSIVE", note=f"settled {len(chain['settled'])} times on chain")
-    else:
-        s = chain["settled"][0]
-        work = int(s["total_payout"]) - int(s["fees"])
-        eco2.update(chain_work=work, settlement={k: s[k] for k in ("height", "time", "txhash")})
-        if not final:
-            eco2.update(status="INCONCLUSIVE" if dropped else "PENDING",
-                        note="the gateway dropped the escrow before its final state was dumped" if dropped
-                        else f"the gateway accounting is not final in the last dump, {iso(last.time)}")
-        else:
-            eco2.update(gateway_work=spent, difference=spent - work, status="PASS" if spent == work else "FAIL")
-            costs = {int(k): int(v) for k, v in s.get("host_costs", {}).items()}
-            for slot in slots:
-                if slot["slot"] in costs:
-                    slot["chain_cost"] = costs[slot["slot"]]
-                    slot["chain_difference"] = slot["spent"] - costs[slot["slot"]]
-
     created = chain and chain["created"]
     settled = chain and len(chain["settled"]) == 1 and chain["settled"][0]
+    if chain is None:
+        wait = {"status": "INCONCLUSIVE", "note": reason}
+    elif not chain["settled"]:
+        wait = {"status": "PENDING", "note": f"not settled on chain at {chain['read_at']}"}
+    elif not settled:
+        wait = {"status": "INCONCLUSIVE", "note": f"settled {len(chain['settled'])} times on chain"}
+    elif dropped:
+        wait = {"status": "INCONCLUSIVE", "note": "the gateway dropped the escrow before its final state was dumped"}
+    elif not final:
+        wait = {"status": "PENDING", "note": f"the gateway accounting is not final in the last dump, {iso(last.time)}"}
+    else:
+        wait = None
+
+    spent = sum(s["spent"] for s in slots)
+    eco2, nonces, refund = {}, {}, {}
+    if settled:
+        work = int(settled["total_payout"]) - int(settled["fees"])
+        eco2.update(chain_work=work, settlement={k: settled[k] for k in ("height", "time", "txhash")})
+    if wait:
+        for check in (eco2, nonces, refund):
+            check.update(wait)
+    else:
+        eco2.update(gateway_work=spent, difference=spent - work, status="PASS" if spent == work else "FAIL")
+        costs = {int(k): int(v) for k, v in settled.get("host_costs", {}).items()}
+        for slot in slots:
+            if slot["slot"] in costs:
+                slot["chain_cost"] = costs[slot["slot"]]
+                slot["chain_difference"] = slot["spent"] - costs[slot["slot"]]
+        if settled.get("nonce") is None:
+            nonces.update(status="INCONCLUSIVE", note="the settlement was saved without its nonce; run fetch again")
+        else:
+            gw, on_chain = meta["latest_nonce"], int(settled["nonce"])
+            nonces.update(gateway_nonce=gw, chain_nonce=on_chain, difference=gw - on_chain,
+                          status="PASS" if gw == on_chain else "FAIL")
+        if not created or None in (created.get("amount"), created.get("create_devshard_fee"),
+                                   settled.get("remainder")):
+            refund.update(status="INCONCLUSIVE",
+                          note="the amount, creation fee or remainder was not saved; run fetch again")
+        else:
+            charged = meta["latest_nonce"] - meta["finalize_nonces"]
+            fees = int(created["create_devshard_fee"]) + meta["fee_per_nonce"] * charged
+            gw, on_chain = int(created["amount"]) - spent - fees, int(settled["remainder"])
+            refund.update(gateway_refund=gw, chain_refund=on_chain, difference=gw - on_chain,
+                          gateway_fees=fees, fee_difference=fees - int(settled["fees"]),
+                          status="PASS" if gw == on_chain else "FAIL")
+
     start = utc(created["time"]) if created else present[0].time
     end = utc(settled["time"]) if settled else last.time
     builds = builds_during(points, start, end)
-    status = min((eco1["status"], eco2["status"]), key=ORDER.index)
+    status = min((eco1["status"], eco2["status"], nonces["status"], refund["status"]), key=ORDER.index)
     return {"gateway": host, "escrow": escrow, "model": meta["model"], "epoch": meta["epoch"],
             "build": build_label(builds), "builds": [b or UNKNOWN for b in builds],
-            "status": status, "balance": eco1, "chain": eco2, "slots": slots}
+            "status": status, "balance": eco1, "chain": eco2, "nonces": nonces, "refund": refund, "slots": slots}
 
 
 def chain_only(host, escrow, row, points):
@@ -225,13 +251,14 @@ def chain_only(host, escrow, row, points):
     settled = row["settled"][0] if len(row["settled"]) == 1 else None
     start = utc(created["time"])
     builds = builds_during(points, start, utc(settled["time"]) if settled else start)
-    eco2 = {"status": "INCONCLUSIVE", "note": "no gateway accounting"}
+    none = {"status": "INCONCLUSIVE", "note": "no gateway accounting"}
+    eco2 = dict(none)
     if settled:
         eco2["chain_work"] = int(settled["total_payout"]) - int(settled["fees"])
     return {"gateway": host, "escrow": escrow, "model": created.get("model_id"), "epoch": int(created["epoch"]),
             "build": build_label(builds), "builds": [b or UNKNOWN for b in builds], "status": "INCONCLUSIVE",
             "only_on_chain": True, "balance": {"status": "INCONCLUSIVE", "note": "in no dump of the gateway"},
-            "chain": eco2, "slots": []}
+            "chain": eco2, "nonces": dict(none), "refund": dict(none), "slots": []}
 
 
 def changes(host, dumps, selected):
@@ -305,10 +332,15 @@ def audit(run, builds_file=None, gateways=None, epochs=None):
     }
 
 
+CHECKS = {"balance": "reserved = spent + refunded", "chain": "spent = work on chain",
+          "nonces": "nonce count = nonce on chain", "refund": "refund = remainder on chain"}
+
+
 def totals(report):
     rows = collections.OrderedDict()
     for e in report["escrows"]:
-        for check, part in (("balance", e["balance"]), ("chain", e["chain"])):
+        for check in CHECKS:
+            part = e[check]
             key = (e["gateway"], e["build"], e["epoch"], check)
             row = rows.setdefault(key, collections.Counter())
             row["escrows"] += 1
@@ -322,7 +354,7 @@ def markdown(report):
     only = sum(1 for e in report["escrows"] if e.get("only_on_chain"))
     out.append(f"Verdict: **{report['verdict']}**. Escrows: {len(report['escrows'])}; {only} of them only on chain, "
                f"created by a gateway in the epochs of its dumps but in none of them. "
-               f"Chain read for {report['chain_read']} escrows. Nonce count: not checked.")
+               f"Chain read for {report['chain_read']} escrows.")
     out.append("")
     for host, d in report["dumps"].items():
         out.append(f"- `{host}`: {d['count']} dumps, {d['first']} to {d['last']}")
@@ -331,22 +363,24 @@ def markdown(report):
     out += ["", "## Totals", "",
             "| Gateway | Build | Epoch | Check | Escrows | PASS | FAIL | PENDING | INCONCLUSIVE | FAIL difference, ngonka |",
             "|---|---|---:|---|---:|---:|---:|---:|---:|---:|"]
-    names = {"balance": "reserved = spent + refunded", "chain": "spent = work on chain"}
     for (host, build, epoch, check), c in totals(report).items():
-        out.append(f"| {host} | {build} | {epoch} | {names[check]} | {c['escrows']} | {c['PASS']} | {c['FAIL']} | "
+        out.append(f"| {host} | {build} | {epoch} | {CHECKS[check]} | {c['escrows']} | {c['PASS']} | {c['FAIL']} | "
                    f"{c['PENDING']} | {c['INCONCLUSIVE']} | {money(c['difference'])} |")
     rest = [e for e in report["escrows"] if e["status"] != "PASS"]
     if rest:
         out += ["", "## Escrows not PASS", "",
-                "| Gateway | Build | Epoch | Escrow | Model | Balance | Against chain | Status | Note |",
-                "|---|---|---:|---:|---|---|---|---|---|"]
+                "Differences are gateway minus chain; the refund one splits into work and fees.", "",
+                "| Gateway | Build | Epoch | Escrow | Model | Balance | Work | Nonce count | Refund | Status | Note |",
+                "|---|---|---:|---:|---|---|---|---|---|---|---|"]
         for e in rest:
-            b, c = e["balance"], e["chain"]
-            bal = f"{b['status']} {money(b['difference'])}" if b["status"] == "FAIL" else b["status"]
-            ch = f"{c['status']} {money(c['difference'])}" if "difference" in c else c["status"]
-            note = "; ".join(x for x in (b.get("note"), c.get("note")) if x)
-            out.append(f"| {e['gateway']} | {e['build']} | {e['epoch']} | {e['escrow']} | {e['model']} | {bal} | "
-                       f"{ch} | {e['status']} | {note} |")
+            cells = [f"{p['status']} {money(p['difference'])}" if p["status"] == "FAIL" else p["status"]
+                     for p in (e["balance"], e["chain"], e["nonces"])]
+            r = e["refund"]
+            cells.append(f"FAIL {money(r['difference'])} (fees {money(r['fee_difference'])})"
+                         if r["status"] == "FAIL" else r["status"])
+            note = "; ".join(dict.fromkeys(e[k]["note"] for k in CHECKS if e[k].get("note")))
+            out.append(f"| {e['gateway']} | {e['build']} | {e['epoch']} | {e['escrow']} | {e['model']} | "
+                       f"{' | '.join(cells)} | {e['status']} | {note} |")
     bad = [(e, s) for e in report["escrows"] for s in e["slots"] if s["difference"] or s.get("chain_difference")]
     if bad:
         out += ["", "## Slots with a difference", "",
@@ -405,6 +439,14 @@ def events_of(txs, kind, **match):
                 yield t, a
 
 
+def create_fee_at(api, height, opener):
+    """The escrow keeps the creation fee of the params at its creation, and the chain drops it once settled."""
+    req = urllib.request.Request(f"{api.rstrip('/')}/productscience/inference/inference/params",
+                                 headers={"x-cosmos-block-height": str(height)})
+    with opener(req, timeout=30) as resp:
+        return json.load(resp)["params"]["devshard_escrow_params"]["create_devshard_fee"]
+
+
 def created_of(api, escrow, opener):
     return [{"height": t["height"], "time": t["timestamp"], "txhash": t["txhash"], "epoch": a.get("epoch_index"),
              "creator": a.get("creator"), "model_id": a.get("model_id"), "amount": a.get("amount")}
@@ -416,11 +458,12 @@ def settled_of(api, escrow, opener):
     rows = []
     for t, a in events_of(chain_get(api, f"devshard_escrow_settled.escrow_id='{escrow}'", opener),
                           "devshard_escrow_settled", escrow_id=escrow):
-        msgs = [m for m in t.get("tx", {}).get("body", {}).get("messages", [])
-                if m.get("escrow_id") == escrow and "host_stats" in m]
+        msg = next((m for m in t.get("tx", {}).get("body", {}).get("messages", [])
+                    if m.get("escrow_id") == escrow and "host_stats" in m), {})
         rows.append({"height": t["height"], "time": t["timestamp"], "txhash": t["txhash"], "settler": a.get("settler"),
                      "total_payout": a["total_payout"], "fees": a["fees"], "remainder": a.get("remainder"),
-                     "host_costs": {str(h["slot_id"]): h["cost"] for m in msgs[:1] for h in m["host_stats"]}})
+                     "nonce": msg.get("nonce"),
+                     "host_costs": {str(h["slot_id"]): h["cost"] for h in msg.get("host_stats", [])}})
     return rows
 
 
@@ -433,16 +476,23 @@ def fetch(run, api, opener=urllib.request.urlopen, now=None):
     read_at = now or iso(datetime.datetime.now(datetime.timezone.utc))
 
     def read(escrow, out):
-        old = saved.get(escrow)
-        if old and old.get("settled"):
+        old = saved.get(escrow) or {}
+        known = old.get("created") and all("create_devshard_fee" in c for c in old["created"])
+        if known and old.get("settled") and all(s.get("nonce") is not None for s in old["settled"]):
             return
         try:
-            created = old["created"] if old and old.get("created") else created_of(api, escrow, opener)
+            created = old.get("created") or created_of(api, escrow, opener)
             settled = settled_of(api, escrow, opener)
         except (OSError, ValueError, KeyError) as err:
             print(f"escrow {escrow}: {err}", file=sys.stderr)
             count["errors"] += 1
             return
+        try:
+            created = [c if "create_devshard_fee" in c else dict(c, create_devshard_fee=create_fee_at(
+                api, c["height"], opener)) for c in created]
+        except (OSError, ValueError, KeyError) as err:
+            print(f"escrow {escrow}: creation fee: {err}", file=sys.stderr)
+            count["no fee"] += 1
         saved[escrow] = {"escrow_id": escrow, "read_at": read_at, "created": created, "settled": settled}
         out.write(json.dumps(saved[escrow], sort_keys=True) + "\n")
         out.flush()
@@ -469,7 +519,7 @@ def fetch(run, api, opener=urllib.request.urlopen, now=None):
                     count["chain only"] += 1
                     read(escrow, out)
     print(f"fetch: {count['read']} escrows read, {count['settled']} settled, "
-          f"{count['chain only']} only on chain, {count['errors']} errors")
+          f"{count['chain only']} only on chain, {count['no fee']} without creation fee, {count['errors']} errors")
     return 1 if count["errors"] else 0
 
 

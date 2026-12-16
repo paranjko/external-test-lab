@@ -70,7 +70,7 @@ The install is done by the instructions that come with the build. A build withou
 | Stalled request body | one request whose body stalls for 40 s, then 3 requests on the same connection and 20 on new ones | only the stalled request is refused; the refusal is in the log and in the HTTP response counter |
 | PoC start | client answers in the 30 s before and after each PoC start | 0 `no escrow capacity` answers |
 | Response cache | repeated requests with one key | cache hits, no errors |
-| Accounting, release build only | gateway accounting against the chain after escrow rotation and settlement: nonce count, payouts, refund | the numbers are equal |
+| Accounting, release build only | gateway accounting against the chain after escrow rotation and settlement: nonce count, payouts, refund, by the [Economic Auditor](../economic-auditor) | the numbers are equal |
 
 Each new confirmed defect adds a row.
 
