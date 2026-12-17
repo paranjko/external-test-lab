@@ -169,7 +169,8 @@ One host of the stand. A [proxy](../dishonest-host) between the ML proxy of the 
 | H3 | Takes and returns nothing | accepts the request, sends no content | step 4: outcomes, cut-off, misses; step 5: payout |
 | H4 | Cut | drops the connection in the middle of an answer | step 4: cut-off |
 | H5 | Overload | answers `503` | step 4: cut-off only while the host carries nothing else of ours |
-| H6 | Wrong model | answers with another model | validation refusals by executor |
+| H6 | Wrong model | the model answers another prompt, as another model would | validation refusals by executor |
+| H7 | Slow decode | prefill at full speed, decode slowed by a memory bandwidth load on the GPU of the host, from the PoC of the epoch to its first confirmation PoC | the decode trial: votes and nonces of the host, its PoC weight, against the same host in normal work |
 
 One scenario:
 
@@ -178,6 +179,8 @@ One scenario:
 3. Epoch 2: the proxy is off and the host serves as usual; epoch 1 settles.
 4. Steps 4 and 5 for both epochs.
 5. Result: whether the host was caught, whether a miss was recorded, what it was paid, what the client saw.
+
+H7 stays on until a confirmation PoC with the decode trial has passed, then epoch 2 follows.
 
 A missing reaction is `FAIL` only where the build documents a rule. Without a rule it is an observation and a question to the developers with a reproduction.
 

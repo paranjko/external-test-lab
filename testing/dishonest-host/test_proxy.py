@@ -7,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import proxy
@@ -263,6 +264,69 @@ class ProxyTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             proxy.write_scenario(self.cfg.scenario_file, "lazy")
         self.assertEqual(proxy.read_scenario(os.path.join(self.tmp.name, "missing")), "pass")
+
+
+
+class ScheduleTest(unittest.TestCase):
+    SCHEDULE = """
+    # e623 on, e624 off
+    2026-12-18T02:45:00+07:00 pass
+    2026-12-18T00:45:00+07:00 slow
+    """
+
+    def at(self, text):
+        return datetime.fromisoformat(text)
+
+    def test_the_last_entry_not_later_than_now_is_in_force(self):
+        cases = [
+            ("2026-12-18T00:44:59+07:00", "pass", "slow"),
+            ("2026-12-17T17:45:00+00:00", "slow", "pass"),
+            ("2026-12-18T02:00:00+07:00", "slow", "pass"),
+            ("2026-12-18T02:45:00+07:00", "pass", None),
+        ]
+        for now, current, upcoming in cases:
+            got, nxt = proxy.scenario_at(self.SCHEDULE, self.at(now))
+            self.assertEqual((got, nxt and nxt[1]), (current, upcoming), now)
+
+    def test_a_single_name_is_a_plain_scenario(self):
+        self.assertEqual(proxy.scenario_at("cut\n", datetime.now(timezone.utc)), ("cut", None))
+
+    def test_bad_schedules_are_refused(self):
+        for text in ["2026-12-18T00:45:00 slow", "2026-12-18T00:45:00+07:00 lazy", "tomorrow slow", "slow 2026-12-18T00:45:00+07:00 x", "# nothing"]:
+            with self.assertRaises(ValueError, msg=text):
+                with tempfile.TemporaryDirectory() as tmp:
+                    proxy.write_schedule(os.path.join(tmp, "scenario"), text)
+
+    def test_set_cancels_a_schedule(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "scenario")
+            soon = datetime.now(timezone.utc) - timedelta(minutes=1)
+            proxy.write_schedule(path, f"{soon.isoformat()} silent\n")
+            self.assertEqual(proxy.read_scenario(path), "silent")
+            proxy.write_scenario(path, "pass")
+            self.assertEqual(proxy.read_scenario(path), "pass")
+
+    def test_the_watcher_logs_each_switch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = io.StringIO()
+            cfg = proxy.Config(listen="127.0.0.1:0", scenario_file=os.path.join(tmp, "scenario"), log=log)
+            server = proxy.Server(cfg)
+            try:
+                start = datetime.now(timezone.utc)
+                proxy.write_schedule(cfg.scenario_file, f"{(start + timedelta(seconds=0.4)).isoformat()} stall\n{(start + timedelta(seconds=0.8)).isoformat()} pass\n")
+                threading.Thread(target=server.watch, args=(0.05,), daemon=True).start()
+                time.sleep(1.2)
+            finally:
+                server.server_close()
+            switches = [json.loads(line)["switch"] for line in log.getvalue().splitlines()]
+            self.assertEqual(switches, ["pass", "stall", "pass"])
+
+    def test_requests_follow_the_schedule(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "scenario")
+            past = datetime.now(timezone.utc) - timedelta(hours=1)
+            proxy.write_schedule(path, f"{past.isoformat()} unavailable\n{(past + timedelta(hours=2)).isoformat()} pass\n")
+            self.assertEqual(proxy.read_scenario(path), "unavailable")
 
 
 if __name__ == "__main__":

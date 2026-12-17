@@ -13,6 +13,7 @@ import threading
 import time
 import urllib.parse
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 SCENARIOS = {
@@ -56,23 +57,72 @@ class Config:
         )
 
 
-def read_scenario(path):
+def parse_schedule(text):
+    """[(time, scenario)] sorted by time from lines '<ISO time with offset> <scenario>'; '#' starts a comment."""
+    entries = []
+    for number, line in enumerate(text.splitlines(), 1):
+        line = line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) != 2 or parts[1] not in SCENARIOS:
+            raise ValueError(f"line {number}: want '<ISO time> <scenario>', got {line!r}")
+        try:
+            at = datetime.fromisoformat(parts[0].replace("Z", "+00:00"))
+        except ValueError as err:
+            raise ValueError(f"line {number}: {err}") from None
+        if at.tzinfo is None:
+            raise ValueError(f"line {number}: time without offset: {parts[0]}")
+        entries.append((at, parts[1]))
+    return sorted(entries, key=lambda e: e[0])
+
+
+def scenario_at(text, now):
+    """Scenario of a scenario file: a single name, or the last schedule entry not later than now ('pass' before the first)."""
+    text = text.strip()
+    if text in SCENARIOS:
+        return text, None
+    try:
+        entries = parse_schedule(text)
+    except ValueError:
+        return "pass", None
+    current = "pass"
+    for at, name in entries:
+        if at > now:
+            return current, (at, name)
+        current = name
+    return current, None
+
+
+def read_scenario(path, now=None):
     try:
         with open(path, encoding="utf-8") as f:
-            name = f.read().strip()
+            text = f.read()
     except OSError:
         return "pass"
-    return name if name in SCENARIOS else "pass"
+    return scenario_at(text, now or datetime.now(timezone.utc))[0]
+
+
+def install(path, text):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
 
 
 def write_scenario(path, name):
     if name not in SCENARIOS:
         raise ValueError(f"unknown scenario {name!r}; one of: {', '.join(SCENARIOS)}")
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    tmp = f"{path}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        f.write(name + "\n")
-    os.replace(tmp, path)
+    install(path, name + "\n")
+
+
+def write_schedule(path, text):
+    entries = parse_schedule(text)
+    if not entries:
+        raise ValueError("empty schedule")
+    install(path, "".join(f"{at.isoformat()} {name}\n" for at, name in entries))
+    return entries
 
 
 def content_of(event):
@@ -282,27 +332,50 @@ class Server(ThreadingHTTPServer):
         self.cfg = cfg
         self.log_lock = threading.Lock()
 
+    def watch(self, interval=5.0):
+        """Log a line each time the scenario in force changes, schedule or set."""
+        last = None
+        while True:
+            current = read_scenario(self.cfg.scenario_file)
+            if current != last:
+                with self.log_lock:
+                    print(json.dumps({"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "switch": current, "from": last}), file=self.cfg.log, flush=True)
+                last = current
+            time.sleep(interval)
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="cmd")
     sub.add_parser("serve", help="run the proxy (default)")
-    setp = sub.add_parser("set", help="switch the scenario of a running proxy")
+    setp = sub.add_parser("set", help="switch the scenario of a running proxy now; cancels a schedule")
     setp.add_argument("scenario", choices=list(SCENARIOS))
-    sub.add_parser("show", help="print the current scenario")
+    sub.add_parser("schedule", help="install a schedule read from stdin: lines '<ISO time with offset> <scenario>'")
+    sub.add_parser("show", help="print the scenario in force and the next scheduled switch")
     args = parser.parse_args(argv)
     cfg = Config.from_env()
     if args.cmd == "set":
         write_scenario(cfg.scenario_file, args.scenario)
         print(f"{args.scenario}: {SCENARIOS[args.scenario]}")
         return 0
+    if args.cmd == "schedule":
+        for at, name in write_schedule(cfg.scenario_file, sys.stdin.read()):
+            print(f"{at.isoformat()} {name}")
+        return 0
     if args.cmd == "show":
-        print(read_scenario(cfg.scenario_file))
+        try:
+            with open(cfg.scenario_file, encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            text = ""
+        current, upcoming = scenario_at(text, datetime.now(timezone.utc))
+        print(current if upcoming is None else f"{current}; next {upcoming[1]} at {upcoming[0].isoformat()}")
         return 0
     if not os.path.exists(cfg.scenario_file):
         write_scenario(cfg.scenario_file, os.environ.get("SCENARIO", "pass"))
     server = Server(cfg)
     print(json.dumps({"listen": cfg.listen, "upstream": cfg.upstream, "scenario": read_scenario(cfg.scenario_file)}), flush=True)
+    threading.Thread(target=server.watch, daemon=True).start()
     server.serve_forever()
     return 0
 

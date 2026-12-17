@@ -34,11 +34,20 @@ sed 's/server mlnode-308:5000 resolve;/server dishonest-proxy:5000 resolve;/' ng
 docker exec <inference> nginx -t && docker exec <inference> nginx -s reload
 ```
 
-Switch the scenario; requests already running keep theirs:
+Switch the scenario now; requests already running keep theirs:
 
 ```bash
 docker exec dishonest-proxy python /app/proxy.py set slow
 docker exec dishonest-proxy python /app/proxy.py show
+```
+
+Or install a schedule: each line is a time with its offset and the scenario from then on; before the first line it is `pass`. `set` cancels the schedule. Each change of the scenario in force is a `switch` line in the log.
+
+```bash
+docker exec -i dishonest-proxy python /app/proxy.py schedule <<'EOF'
+2026-12-18T00:45+07:00 slow
+2026-12-18T02:45+07:00 pass
+EOF
 ```
 
 Take it out, once `docker logs dishonest-proxy` is in the run folder:
