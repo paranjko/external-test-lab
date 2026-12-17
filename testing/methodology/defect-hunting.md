@@ -29,7 +29,7 @@ The search for defects that the client view of a build hides, on DevNet. The gat
 |---|---|---|---|
 | 1 | Run record | before the start | `run.md` in the run folder, by the table of step 1 |
 | 2 | Data collection | the whole run and one epoch after it | [snapshots.sh](../gateway-accounting/snapshots.sh), the gateway log stream of [remote-parallel.sh](../devshard-v6-load/remote-parallel.sh), [devshard-sample.sh](../baseline/devshard-sample.sh); by hand: the rows of step 2 marked so |
-| 3 | Load and attacks | by occasion | [load.py](../baseline/load.py), the [regression pack](../gateway-regression); the dishonest host proxy of [#402](https://github.com/paranjko/external-test-lab/issues/402) |
+| 3 | Load and attacks | by occasion | [load.py](../baseline/load.py), the [regression pack](../gateway-regression); the [dishonest host](../dishonest-host) proxy |
 | 4 | Host outcomes | after each epoch | [Host Behavior Analyzer](../host-behavior-analyzer) |
 | 5 | Money | after the epoch settles | [Economic Auditor](../economic-auditor) |
 | 6 | Comparison | after the run | by hand: the tables of steps 4 and 5 of both samples side by side; one report by [#403](https://github.com/paranjko/external-test-lab/issues/403) |
@@ -160,7 +160,7 @@ A new confirmed defect gets its own issue with a reproduction.
 
 ## Dishonest host
 
-One host of the stand. A proxy between `devshardd` and the ML node changes the answers of the ML node by scenario. The DevShard build stays as released.
+One host of the stand. A [proxy](../dishonest-host) between the ML proxy of the host and its ML node changes the answers of the ML node by scenario. The DevShard build stays as released.
 
 | # | Scenario | What the proxy does | Where it shows |
 |---|---|---|---|
