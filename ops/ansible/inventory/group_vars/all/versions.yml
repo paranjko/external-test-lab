@@ -3,13 +3,12 @@ chain_id: gonka-devnet-community
 genesis_sha256: 7c76efc566f094fad5b221f331596673a206d79af79e5325cec6b40a9f78262e
 
 chain:
-  ref: release/v0.2.16-post1
-  commit: 136041c81ea8ff38e7620d76af66a7c7fe7eec50
-  release_url: https://github.com/gonka-ai/gonka/releases/download/release%2Fv0.2.16-post1
+  ref: release/v0.2.17
+  commit: f808d831f2d44520f74a4952d7790f5ae259850a
+  release_url: https://github.com/gonka-ai/gonka/releases/download/release%2Fv0.2.17
   binaries:
-    inferenced-amd64.zip: d2ef13374fb15518a02ae5fac83d139d66fb79a8c93d97f4e78b43ce30e14f98
-    decentralized-api-amd64.zip: f64b9433cd27d9ee433f1aede89d6be910f6deb8df644d55e2dfe30b8f873802
-    inferenced-linux-amd64.zip: 50b333ea4680a05f18a69f30f284357b173c9d68b193e9028b603c67c1d5697f
+    inferenced-amd64.zip: 72d353f643c2c0638bc5fd367d9149802b979aca88f4029a3fb5279412fcf3ff
+    decentralized-api-amd64.zip: cde958ee564c0cce3ec5f3ca113896575589e8ea862a54c80a87a1d037001a78
 
 devshard:
   approved_versions: [v6, v6.1]
@@ -17,7 +16,7 @@ devshard:
   proxy_router_image: ghcr.io/gonka-ai/proxy-router:0.2.16-devshard-v6@sha256:e2cc592a75d746ec37d888052700bc93b8986e18a14e19da4391d4b685181dda
   proxy_policy_image: ghcr.io/gonka-ai/proxy:0.2.16-devshard-v6@sha256:a8b0a5440f6921e44df236e5a0066451806b3ea9dc616f62b923f7fce321c842
 
-mlnode_image: ghcr.io/gonka-ai/mlnode:4.0.0-sigma3@sha256:ce449de9545b55a8c55d495eaa512beebb72cd29478d4f4b672a1c231ce89d1f
+mlnode_image: ghcr.io/gonka-ai/mlnode:4.0.0-sigma5@sha256:524275e1272214908dfefc1c69dc2d73b3fc3c6305272d13d8c77f20d15540cf
 
 models:
   Qwen/Qwen3-8B: model/qwen3-8b-devnet.lock
@@ -27,4 +26,5 @@ models:
 nginx_image: nginx:1.30.8@sha256:755983e0e0e568e4c86297cc91485d7a6f9fb73e42d8a19cdba3eac9e8b8cfc9
 
 # Caddy in front of the proxy-router on validators published over https.
+# edge.yml starts it only where no Caddy runs: node2, node8 and node11 keep their caddy:2.11.4-alpine.
 caddy_image: caddy:2.11.7-alpine@sha256:e70b164da81ef698b3ad19af799ea6086ce6d9e48ed4079eb9fe26f6fbf14ee5
