@@ -1,0 +1,7 @@
+# The same hosts as logs_hosts in inventory/group_vars/all/logs.yml.
+- name: Log agent on the stand hosts
+  hosts: validators:ml:ops
+  become: true
+  gather_facts: false
+  roles:
+    - logs_agent

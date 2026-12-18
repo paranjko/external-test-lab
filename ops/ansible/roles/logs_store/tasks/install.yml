@@ -1,0 +1,284 @@
+# Read and check everything first; nothing changes until all checks pass.
+# What restarts is decided from what runs now, so a run that stopped halfway is finished by the next one.
+- name: Resolve the stand hosts
+  ansible.builtin.set_fact:
+    logs_store_sources: "{{ (logs_store_sources | default([])) + [lookup('ansible.builtin.pipe', logs_store_resolve ~ hostvars[item].public_host)] }}"
+  loop: "{{ logs_hosts }}"
+
+- name: Every stand host has an IPv4 address
+  ansible.builtin.assert:
+    that: logs_store_sources | reject('match', '^\d+\.\d+\.\d+\.\d+$') | list | length == 0
+    fail_msg: "{{ logs_hosts | zip(logs_store_sources) | map('join', ' ') | join(', ') }}"
+    quiet: true
+
+- name: Read the firewall, the internal Grafana and the store
+  ansible.builtin.shell: |
+    set -o pipefail
+    g={{ logs_grafana_container | quote }}
+    echo "prerouting $(iptables -w -t mangle -S PREROUTING | paste -sd'|' -)"
+    echo "ingress_last $(iptables -w -t mangle -S GONKA_INGRESS 2>/dev/null | tail -1)"
+    echo "push_sources $(iptables -w -t mangle -S {{ logs_store_chain }} 2>/dev/null \
+      | awk '$NF == "ACCEPT" {sub("/32", "", $4); print $4}' | LC_ALL=C sort | paste -sd, -)"
+    echo "grafana $(docker inspect "$g" --format {{ logs_store_fmt_grafana | quote }})"
+    echo "grafana_started $(date -d "$(docker inspect "$g" --format {{ logs_store_fmt_started | quote }})" +%s)"
+    echo "source_mtime $(stat -c %Y {{ (logs_grafana_datasources ~ '/loki.yml') | quote }} 2>/dev/null || echo 0)"
+    echo "store_containers $(docker ps -q --filter label=com.docker.compose.project=logs-store | wc -l)"
+    echo "port_listeners $(ss -Hltn 'sport = :{{ logs_push_port }}' | wc -l)"
+    for s in loki push; do
+      c=$(docker inspect logs-store-$s-1 --format {{ logs_store_fmt_label | quote }} 2>/dev/null) || c=none
+      echo "${s}_config $c"
+    done
+  args:
+    executable: /bin/bash
+  vars:
+    logs_store_fmt_grafana: !unsafe '{{.State.Running}} {{json .NetworkSettings.Networks}}'
+    logs_store_fmt_started: !unsafe '{{.State.StartedAt}}'
+    logs_store_fmt_label: !unsafe '{{index .Config.Labels "logs.config"}}'
+  register: logs_store_read
+  changed_when: false
+  check_mode: false
+
+- name: Set the current state
+  ansible.builtin.set_fact:
+    logs_store_now: "{{ dict(logs_store_read.stdout_lines | map('regex_replace', '^(\\S+) ?', '\\1\t') | map('split', '\t')) }}"
+
+- name: Read the Grafana data sources directory
+  ansible.builtin.stat:
+    path: "{{ logs_grafana_datasources }}"
+  register: logs_store_datasources
+
+- name: The ingress chain drops what it does not open, Grafana runs on its network, the push port is free or ours
+  ansible.builtin.assert:
+    that:
+      - "'-A PREROUTING -j GONKA_INGRESS' in logs_store_now.prerouting.split('|')"
+      - logs_store_now.ingress_last == '-A GONKA_INGRESS -j DROP'
+      - logs_store_now.grafana.split()[0] == 'true'
+      - ('"' ~ logs_grafana_network ~ '"') in logs_store_now.grafana
+      - logs_store_datasources.stat.isdir | default(false)
+      - logs_store_now.port_listeners == '0' or logs_store_now.store_containers != '0'
+    fail_msg: >-
+      {{ 'Without the ingress chain the push port would be open to everyone. '
+      if logs_store_now.ingress_last != '-A GONKA_INGRESS -j DROP' else '' }}read: {{ logs_store_now | to_json }}
+    quiet: true
+
+- name: Store directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ logs_store_dir }}", mode: "0750"}
+    - {path: "{{ logs_store_dir }}/loki", mode: "0755"}
+    - {path: "{{ logs_store_dir }}/caddy", mode: "0755"}
+
+- name: Store files
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ logs_store_dir }}/{{ item }}"
+    mode: "0644"
+  loop: [compose.yaml, loki/loki.yaml, caddy/Caddyfile]
+
+- name: Store settings
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ logs_store_dir }}/.env"
+    mode: "0644"
+
+- name: Push password
+  ansible.builtin.shell: umask 077 && python3 -c 'import secrets; print(secrets.token_hex(24))' >{{ logs_store_dir }}/push-password
+  args:
+    creates: "{{ logs_store_dir }}/push-password"
+  register: logs_store_password
+
+- name: Read the password hash
+  ansible.builtin.stat:
+    path: "{{ logs_store_dir }}/caddy.env"
+  register: logs_store_hash
+
+- name: Hash the push password for Caddy
+  ansible.builtin.shell: |
+    set -euo pipefail
+    umask 077
+    cd {{ logs_store_dir }}
+    hash="$(docker run --rm -i {{ caddy_image }} caddy hash-password <push-password)"
+    printf "LOGS_PUSH_HASH='%s'\n" "$hash" >caddy.env.new
+    mv caddy.env.new caddy.env
+  args:
+    executable: /bin/bash
+  when: logs_store_password is changed or not logs_store_hash.stat.exists
+  changed_when: true
+
+- name: Firewall script
+  ansible.builtin.template:
+    src: logs-push-firewall.sh.j2
+    dest: /usr/local/sbin/logs-push-firewall
+    mode: "0755"
+  register: logs_store_fw_script
+
+- name: Firewall unit
+  ansible.builtin.template:
+    src: logs-push-firewall.service.j2
+    dest: /etc/systemd/system/logs-push-firewall.service
+    mode: "0644"
+  register: logs_store_fw_unit
+
+- name: Loki source of the internal Grafana
+  ansible.builtin.template:
+    src: datasource.yml.j2
+    dest: "{{ logs_grafana_datasources }}/loki.yml"
+    mode: "0644"
+  register: logs_store_datasource
+
+- name: Decide what restarts
+  ansible.builtin.set_fact:
+    logs_store_fw_apply: >-
+      {{ logs_store_fw_script is changed or logs_store_fw_unit is changed
+      or logs_store_now.push_sources != logs_store_sources | unique | sort | join(',') }}
+    logs_store_grafana_restart: >-
+      {{ logs_store_datasource is changed or logs_store_now.source_mtime | int > logs_store_now.grafana_started | int }}
+
+- name: Show what restarts
+  ansible.builtin.debug:
+    msg: >-
+      push port {{ logs_push_port }} open to {{ logs_store_sources | unique | length }} hosts, firewall reload: {{ logs_store_fw_apply }};
+      Loki {{ 'starts' if logs_store_now.loki_config == 'none' else 'recreated: ' ~ (logs_store_now.loki_config != logs_store_loki_config) }};
+      push endpoint {{ 'starts' if logs_store_now.push_config == 'none' else 'recreated: ' ~ (logs_store_now.push_config != logs_store_caddy_config) }};
+      restart {{ logs_grafana_container }}: {{ logs_store_grafana_restart }}
+  changed_when: >-
+    ansible_check_mode and (logs_store_fw_apply or logs_store_grafana_restart
+    or logs_store_now.loki_config != logs_store_loki_config or logs_store_now.push_config != logs_store_caddy_config)
+
+- name: Apply
+  when: not ansible_check_mode
+  block:
+    - name: Open the push port to the stand hosts
+      ansible.builtin.systemd_service:
+        name: logs-push-firewall.service
+        enabled: true
+        state: restarted
+        daemon_reload: true
+      when: logs_store_fw_apply
+
+    - name: Read the firewall after the change
+      ansible.builtin.shell: |
+        iptables -w -t mangle -S PREROUTING
+        echo ---
+        iptables -w -t mangle -S {{ logs_store_chain }}
+      args:
+        executable: /bin/bash
+      register: logs_store_fw_after
+      changed_when: false
+
+    - name: The push chain comes before the ingress chain and opens the port to every stand host
+      ansible.builtin.assert:
+        that:
+          - logs_store_fw_lines.index('-A PREROUTING -j ' ~ logs_store_chain) < logs_store_fw_lines.index('-A PREROUTING -j GONKA_INGRESS')
+          - logs_store_fw_lines | select('search', '--dport ' ~ logs_push_port ~ ' -j ACCEPT$') | list | length == logs_store_sources | unique | length
+        fail_msg: "{{ logs_store_fw_lines }}"
+        quiet: true
+      vars:
+        logs_store_fw_lines: "{{ logs_store_fw_after.stdout_lines }}"
+
+    - name: Start the store
+      ansible.builtin.command: docker compose up -d --quiet-pull
+      args:
+        chdir: "{{ logs_store_dir }}"
+      register: logs_store_up
+      changed_when: logs_store_up.stderr is search('Creat|Recreat|Start')
+
+    - name: Loki is ready
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3100/ready
+      register: logs_store_ready
+      until: logs_store_ready.status | default(0) == 200
+      retries: 40
+      delay: 5
+
+    - name: Read the CA of the push endpoint
+      ansible.builtin.command: docker compose exec -T push cat /data/caddy/pki/authorities/local/root.crt
+      args:
+        chdir: "{{ logs_store_dir }}"
+      register: logs_store_ca
+      until: logs_store_ca.rc == 0 and 'BEGIN CERTIFICATE' in logs_store_ca.stdout
+      retries: 15
+      delay: 2
+      changed_when: false
+
+    - name: Keep the CA for the agents
+      ansible.builtin.copy:
+        content: "{{ logs_store_ca.stdout }}\n"
+        dest: "{{ logs_store_dir }}/push-ca.crt"
+        mode: "0644"
+
+    - name: The push endpoint refuses a push without the password and stores one with it
+      ansible.builtin.shell: |
+        set -euo pipefail
+        url=https://{{ logs_store_host }}:{{ logs_push_port }}/loki/api/v1/push
+        opts=(-sS -o /dev/null -w '%{http_code}' -m 15 --cacert push-ca.crt
+          --resolve {{ logs_store_host }}:{{ logs_push_port }}:127.0.0.1 -H 'Content-Type: application/json')
+        marker="logs-store-check-$(date -u +%s)-$$"
+        body=$(printf '{"streams":[{"stream":{"host":"%s","service":"logs-store-check"},"values":[["%s","%s"]]}]}' \
+          {{ monitoring_alias }} "$(date +%s%N)" "$marker")
+        for _ in $(seq 10); do code=$(curl "${opts[@]}" -X POST --data "$body" "$url" || true); [[ "$code" == 401 ]] && break; sleep 2; done
+        [[ "$code" == 401 ]] || { echo "push without the password answered $code"; exit 1; }
+        code=$(printf 'user = "%s:%s"\n' {{ logs_push_user }} "$(cat push-password)" | curl -K - "${opts[@]}" -X POST --data "$body" "$url")
+        [[ "$code" == 204 ]] || { echo "push with the password answered $code"; exit 1; }
+        for _ in $(seq 20); do
+          curl -fsSG -m 10 http://127.0.0.1:3100/loki/api/v1/query_range --data-urlencode 'query={service="logs-store-check"}' \
+            --data-urlencode since=10m | grep -Fq "$marker" && { echo "PASS push 401 without the password, 204 with it, stored $marker"; exit 0; }
+          sleep 3
+        done
+        echo "the pushed line is not in Loki"; exit 1
+      args:
+        chdir: "{{ logs_store_dir }}"
+        executable: /bin/bash
+      register: logs_store_push
+      changed_when: false
+
+    - name: Restart the internal Grafana to load the Loki source
+      ansible.builtin.command: docker restart {{ logs_grafana_container }}
+      when: logs_store_grafana_restart
+      changed_when: true
+
+    - name: The internal Grafana is up
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3000/api/health
+      register: logs_store_grafana
+      until: logs_store_grafana.status | default(0) == 200
+      retries: 30
+      delay: 3
+
+    - name: The internal Grafana reaches Loki
+      ansible.builtin.command: docker exec {{ logs_grafana_container }} wget -qO- http://loki:3100/ready
+      register: logs_store_grafana_loki
+      until: logs_store_grafana_loki.stdout == 'ready'
+      retries: 10
+      delay: 3
+      changed_when: false
+
+    - name: Read the sources an anonymous visitor of the public Grafana sees
+      ansible.builtin.uri:
+        url: "{{ logs_public_grafana_url }}/api/frontend/settings"
+        return_content: true
+      register: logs_store_public
+
+    - name: The public Grafana has no Loki source
+      ansible.builtin.assert:
+        that: "'loki' not in (logs_store_public.json.datasources | dict2items | map(attribute='value.type') | list)"
+        fail_msg: the public Grafana shows a Loki source
+        quiet: true
+
+    - name: Read the space left for Loki
+      ansible.builtin.shell: |
+        set -euo pipefail
+        df -h --output=avail,pcent "$(docker volume inspect logs-store_loki-data --format '{{ "{{" }}.Mountpoint{{ "}}" }}')" | tail -1
+      args:
+        executable: /bin/bash
+      register: logs_store_disk
+      changed_when: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: >-
+          {{ logs_store_push.stdout }}; the internal Grafana reaches Loki, the public one has no Loki source;
+          disk left {{ logs_store_disk.stdout | trim }}

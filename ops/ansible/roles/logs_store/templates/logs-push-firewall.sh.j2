@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# The log push port of this host is open to the stand hosts only. Their packets are accepted here,
+# before the ingress chain, which drops the port for everyone else.
+set -Eeuo pipefail
+chain={{ logs_store_chain }}
+case "${1:-start}" in
+  start)
+    iptables -w -t mangle -N "$chain" 2>/dev/null || true
+    iptables -w -t mangle -F "$chain"
+{% for source in logs_store_sources | unique | sort %}
+    iptables -w -t mangle -A "$chain" -s {{ source }}/32 -p tcp --dport {{ logs_push_port }} -j ACCEPT
+{% endfor %}
+    iptables -w -t mangle -C PREROUTING -j "$chain" 2>/dev/null || iptables -w -t mangle -I PREROUTING 1 -j "$chain"
+    ;;
+  stop)
+    iptables -w -t mangle -D PREROUTING -j "$chain" 2>/dev/null || true
+    iptables -w -t mangle -F "$chain" 2>/dev/null || true
+    iptables -w -t mangle -X "$chain" 2>/dev/null || true
+    ;;
+  *) echo "usage: $0 start|stop" >&2; exit 2 ;;
+esac
