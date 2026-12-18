@@ -15,10 +15,10 @@ import proxy
 CONTENTS = ["Hel", "lo", ", ", "wor", "ld", "!", " Bye"]
 
 
-def sse_events():
+def sse_events(contents=CONTENTS):
     events = [{"choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}}]}]
-    events += [{"choices": [{"index": 0, "delta": {"content": c}, "logprobs": {"content": []}}]} for c in CONTENTS]
-    events.append({"choices": [], "usage": {"prompt_tokens": 5, "completion_tokens": len(CONTENTS)}})
+    events += [{"choices": [{"index": 0, "delta": {"content": c}, "logprobs": {"content": []}}]} for c in contents]
+    events.append({"choices": [], "usage": {"prompt_tokens": 5, "completion_tokens": len(contents)}})
     return [b"data: " + json.dumps(e).encode() + b"\n\n" for e in events] + [b"data: [DONE]\n\n"]
 
 
@@ -45,7 +45,7 @@ class Upstream(BaseHTTPRequestHandler):
             self.send_header("Content-Type", "text/event-stream; charset=utf-8")
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
-            for event in sse_events():
+            for event in sse_events(self.server.contents):
                 self.wfile.write(b"%x\r\n%s\r\n" % (len(event), event))
             self.wfile.write(b"0\r\n\r\n")
             return
@@ -66,6 +66,7 @@ class ProxyTest(unittest.TestCase):
         self.upstream = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
         self.upstream.daemon_threads = True
         self.upstream.seen = []
+        self.upstream.contents = CONTENTS
         threading.Thread(target=self.upstream.serve_forever, daemon=True).start()
         self.tmp = tempfile.TemporaryDirectory()
         self.log = io.StringIO()
@@ -191,6 +192,19 @@ class ProxyTest(unittest.TestCase):
         self.assertLess(times[0][0], 0.2)
         self.assertGreaterEqual(times[1][0] - times[0][0], 0.59)
         self.assertLess(times[-1][0] - times[1][0], 0.3)
+
+    def test_slow_and_stall_pause_a_stream_with_one_content(self):
+        self.upstream.contents = ["Hi"]
+        for name in ("slow", "stall"):
+            self.scenario(name)
+            conn, resp = self.post(chat())
+            started = time.monotonic()
+            times, done = self.read_events(resp)
+            ended = time.monotonic()
+            conn.close()
+            self.assertTrue(done, name)
+            self.assertEqual([t for _, t in times], ["Hi"], name)
+            self.assertGreaterEqual(ended - started - times[0][0], 0.59, name)
 
     def test_silent_sends_nothing_and_never_calls_the_model(self):
         self.scenario("silent")

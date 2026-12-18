@@ -281,28 +281,28 @@ class Handler(BaseHTTPRequestHandler):
 
     def relay_stream(self, resp, applied):
         cfg = self.server.cfg
+        pauses = {"slow": cfg.pauses, "stall": 1}.get(applied, 0)
+        pause_s = cfg.stall_s if applied == "stall" else cfg.pause_s
         contents = 0
         events = 0
         event = b""
         while True:
             line = resp.readline()
-            if not line:
-                if event:
-                    self.send_chunk(event)
-                break
             event += line
-            if line not in (b"\n", b"\r\n"):
+            if line and line not in (b"\n", b"\r\n"):
                 continue
-            text = content_of(event)
-            if text:
-                if applied == "slow" and 1 <= contents <= cfg.pauses:
-                    time.sleep(cfg.pause_s)
-                elif applied == "stall" and contents == 1:
-                    time.sleep(cfg.stall_s)
-                contents += 1
-            self.send_chunk(event)
-            events += 1
-            event = b""
+            # after the first content: before each next event, or before the end of the stream
+            if contents and pauses:
+                time.sleep(pause_s)
+                pauses -= 1
+            if event:
+                if content_of(event):
+                    contents += 1
+                self.send_chunk(event)
+                events += 1
+                event = b""
+            if not line:
+                break
             if applied == "cut" and contents >= cfg.cut_after:
                 self.drop()
                 return {"events": events, "contents": contents, "cut": True}

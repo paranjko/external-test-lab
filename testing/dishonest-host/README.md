@@ -5,7 +5,7 @@ The dishonest host of the [defect hunting methodology](../methodology/defect-hun
 | Scenario | # | What the proxy does | Setting, default |
 |---|---|---|---|
 | `pass` | | everything goes through | |
-| `slow` | H1 | first content at once, then a pause before each of the next contents | `PAUSE_S` 25, `PAUSES` 3 |
+| `slow` | H1 | first content at once, then a pause before each of the next events | `PAUSE_S` 25, `PAUSES` 3 |
 | `stall` | H2 | a silence after the first content | `STALL_S` 45 |
 | `silent` | H3 | takes the request, sends nothing, does not call the model | `SILENT_MAX_S` 2400 |
 | `cut` | H4 | drops the connection after some contents | `CUT_AFTER` 5 |
