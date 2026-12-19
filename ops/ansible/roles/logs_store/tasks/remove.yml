@@ -1,0 +1,98 @@
+# Take the store away. The logs, the password and the CA stay unless logs_remove_data is set,
+# so a later install keeps the agents working.
+- name: Read what is installed
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ logs_store_dir }}/compose.yaml"
+    - /etc/systemd/system/logs-push-firewall.service
+    - "{{ logs_grafana_datasources }}/loki.yml"
+  register: logs_store_installed
+
+- name: Show what goes away
+  ansible.builtin.debug:
+    msg: >-
+      stop the store{{ ' and delete its logs, password and CA' if logs_remove_data | bool else '' }}: {{ logs_store_installed.results[0].stat.exists }};
+      close the push port: {{ logs_store_installed.results[1].stat.exists }};
+      remove the Loki source and restart {{ logs_grafana_container }}: {{ logs_store_installed.results[2].stat.exists }}
+  changed_when: ansible_check_mode
+
+- name: Remove
+  when: not ansible_check_mode
+  block:
+    - name: Stop the store
+      ansible.builtin.command: docker compose down {{ '-v' if logs_remove_data | bool else '' }}
+      args:
+        chdir: "{{ logs_store_dir }}"
+      when: logs_store_installed.results[0].stat.exists
+      changed_when: true
+
+    - name: Close the push port
+      ansible.builtin.systemd_service:
+        name: logs-push-firewall.service
+        enabled: false
+        state: stopped
+      when: logs_store_installed.results[1].stat.exists
+
+    - name: Remove the firewall files
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/logs-push-firewall.service
+        - /usr/local/sbin/logs-push-firewall
+
+    - name: Reload systemd
+      ansible.builtin.systemd_service:
+        daemon_reload: true
+
+    # A provisioned source stays in the Grafana database after its file is gone: delete it first.
+    - name: Tell Grafana to delete the Loki source
+      ansible.builtin.copy:
+        content: |
+          apiVersion: 1
+          deleteDatasources:
+            - name: Loki
+              orgId: 1
+        dest: "{{ logs_grafana_datasources }}/loki.yml"
+        mode: "0644"
+      when: logs_store_installed.results[2].stat.exists
+
+    - name: Restart the internal Grafana
+      ansible.builtin.command: docker restart {{ logs_grafana_container }}
+      when: logs_store_installed.results[2].stat.exists
+      changed_when: true
+
+    - name: The internal Grafana is up
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3000/api/health
+      register: logs_store_grafana
+      until: logs_store_grafana.status | default(0) == 200
+      retries: 30
+      delay: 3
+
+    - name: Remove the source file
+      ansible.builtin.file:
+        path: "{{ logs_grafana_datasources }}/loki.yml"
+        state: absent
+
+    - name: Remove the store directory
+      ansible.builtin.file:
+        path: "{{ logs_store_dir }}"
+        state: absent
+      when: logs_remove_data | bool
+
+    - name: Read the firewall and the push port
+      ansible.builtin.shell: |
+        iptables -w -t mangle -S PREROUTING
+        ss -Hltn 'sport = :{{ logs_push_port }}'
+      args:
+        executable: /bin/bash
+      register: logs_store_after
+      changed_when: false
+
+    - name: Nothing listens on the push port and its firewall chain is gone
+      ansible.builtin.assert:
+        that: logs_store_after.stdout_lines | select('search', logs_store_chain ~ '|:' ~ logs_push_port ~ ' ') | list | length == 0
+        fail_msg: "{{ logs_store_after.stdout_lines }}"
+        quiet: true

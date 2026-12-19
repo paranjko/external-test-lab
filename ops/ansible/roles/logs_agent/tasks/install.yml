@@ -1,0 +1,159 @@
+# Read and check everything first; nothing changes until all checks pass.
+- name: Read the log store
+  ansible.builtin.stat:
+    path: "{{ logs_store_dir }}/{{ item }}"
+  loop: [push-password, push-ca.crt]
+  delegate_to: "{{ logs_agent_store }}"
+  vars:
+    ansible_host: "{{ logs_agent_store_host }}"
+  run_once: true
+  register: logs_agent_store_files
+
+- name: The log store is installed
+  ansible.builtin.assert:
+    that: logs_agent_store_files.results | rejectattr('stat.exists') | list | length == 0
+    fail_msg: run logs-store.yml first
+    quiet: true
+  run_once: true
+
+- name: Read the push password and the CA
+  ansible.builtin.slurp:
+    src: "{{ logs_store_dir }}/{{ item }}"
+  loop: [push-password, push-ca.crt]
+  delegate_to: "{{ logs_agent_store }}"
+  vars:
+    ansible_host: "{{ logs_agent_store_host }}"
+  run_once: true
+  register: logs_agent_store_read
+  no_log: true
+
+- name: Set the push password and the CA
+  ansible.builtin.set_fact:
+    logs_agent_password: "{{ logs_agent_store_read.results[0].content | b64decode | trim }}"
+    logs_agent_ca: "{{ logs_agent_store_read.results[1].content | b64decode }}"
+  no_log: true
+
+- name: Read the journal, the log drivers and the disk of Docker
+  ansible.builtin.shell: |
+    set -euo pipefail
+    for p in /var/log/journal /run/log/journal /etc/machine-id /var/run/docker.sock; do
+      [[ -e "$p" ]] && echo "found $p" || echo "missing $p"
+    done
+    docker ps -q | xargs -r docker inspect --format {{ logs_agent_format | quote }}
+    c=$(docker inspect logs-agent-alloy-1 --format {{ logs_agent_label | quote }} 2>/dev/null) || c=none
+    echo "config $c"
+    echo "disk $(df -h --output=avail,pcent "$(docker info --format '{{ "{{" }}.DockerRootDir{{ "}}" }}')" | tail -1)"
+  args:
+    executable: /bin/bash
+  vars:
+    logs_agent_format: !unsafe 'driver {{.Name}} {{.HostConfig.LogConfig.Type}}'
+    logs_agent_label: !unsafe '{{index .Config.Labels "logs.config"}}'
+  register: logs_agent_host
+  changed_when: false
+  check_mode: false
+
+- name: The paths Alloy mounts exist
+  ansible.builtin.assert:
+    that: logs_agent_host.stdout_lines | select('match', '^missing ') | list | length == 0
+    fail_msg: "{{ logs_agent_host.stdout_lines | select('match', '^missing ') | list }}"
+    quiet: true
+
+- name: Show containers whose logs Docker cannot give back
+  ansible.builtin.debug:
+    msg: "{{ logs_agent_unreadable }}"
+  when: logs_agent_unreadable | length > 0
+  vars:
+    logs_agent_unreadable: >-
+      {{ logs_agent_host.stdout_lines | select('match', '^driver ') | map('split') | rejectattr(2, 'in', logs_agent_drivers) | map(attribute=1) | list }}
+
+- name: Agent directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0750"
+  loop: ["{{ logs_agent_dir }}", "{{ logs_agent_dir }}/alloy"]
+
+- name: Agent files
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ logs_agent_dir }}/{{ item }}"
+    mode: "0644"
+  loop: [compose.yaml, alloy/config.alloy]
+
+- name: CA of the push endpoint
+  ansible.builtin.copy:
+    content: "{{ logs_agent_ca }}"
+    dest: "{{ logs_agent_dir }}/alloy/push-ca.crt"
+    mode: "0644"
+
+- name: Agent image and config hash
+  ansible.builtin.template:
+    src: env.j2
+    dest: "{{ logs_agent_dir }}/.env"
+    mode: "0644"
+
+- name: Agent settings and push password
+  ansible.builtin.template:
+    src: alloy.env.j2
+    dest: "{{ logs_agent_dir }}/alloy.env"
+    mode: "0600"
+  diff: false
+  no_log: true
+
+- name: Show what restarts
+  ansible.builtin.debug:
+    msg: >-
+      Alloy {{ 'starts' if logs_agent_running_config == 'none' else 'recreated: ' ~ (logs_agent_running_config != logs_agent_config) }};
+      Docker {{ logs_agent_host.stdout_lines | last }}
+  vars:
+    logs_agent_running_config: "{{ logs_agent_host.stdout_lines | select('match', '^config ') | first | regex_replace('^config ?', '') }}"
+  changed_when: ansible_check_mode and logs_agent_running_config != logs_agent_config
+
+- name: Apply
+  when: not ansible_check_mode
+  block:
+    - name: Start the agent
+      ansible.builtin.command: docker compose up -d --quiet-pull
+      args:
+        chdir: "{{ logs_agent_dir }}"
+      register: logs_agent_up
+      changed_when: logs_agent_up.stderr is search('Creat|Recreat|Start')
+
+    - name: Logs of this host reach the store
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3100/loki/api/v1/query?query={{ logs_agent_query | urlencode }}
+        return_content: true
+      vars:
+        logs_agent_query: sum(count_over_time({host="{{ monitoring_alias }}"}[3m]))
+        ansible_host: "{{ logs_agent_store_host }}"
+      delegate_to: "{{ logs_agent_store }}"
+      register: logs_agent_seen
+      until: (logs_agent_seen.json.data.result | default([]) | length) > 0
+      retries: 18
+      delay: 10
+
+    - name: Read the containers of this host in the store over the last 6 hours
+      ansible.builtin.uri:
+        url: http://127.0.0.1:3100/loki/api/v1/label/container/values?since=6h&query={{ logs_agent_query | urlencode }}
+        return_content: true
+      vars:
+        logs_agent_query: '{host="{{ monitoring_alias }}"}'
+        ansible_host: "{{ logs_agent_store_host }}"
+      delegate_to: "{{ logs_agent_store }}"
+      register: logs_agent_containers
+
+    - name: Read the agent load
+      ansible.builtin.command: >-
+        docker stats --no-stream --format '{{ "{{" }}.CPUPerc{{ "}}" }} CPU, {{ "{{" }}.MemUsage{{ "}}" }}' logs-agent-alloy-1
+      register: logs_agent_stats
+      changed_when: false
+
+    - name: Report
+      ansible.builtin.debug:
+        msg:
+          - "lines in the last 3 min: {{ logs_agent_seen.json.data.result[0].value[1] }}; agent {{ logs_agent_stats.stdout }}"
+          - "in the store: {{ logs_agent_containers.json.data | default([]) | sort | join(' ') }}"
+          - "running: {{ logs_agent_running | sort | join(' ') }}"
+      vars:
+        logs_agent_running: >-
+          {{ logs_agent_host.stdout_lines | select('match', '^driver ') | map('split') | map(attribute=1) | map('regex_replace', '^/', '') }}

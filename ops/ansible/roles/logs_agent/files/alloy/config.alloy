@@ -1,0 +1,172 @@
+// Container logs through the Docker API, kernel and dockerd journal entries of priority warning and up.
+// Stream labels: host, container, service. Secrets are masked before the push.
+
+logging {
+	level = "warn"
+}
+
+discovery.docker "containers" {
+	host = "unix:///var/run/docker.sock"
+}
+
+discovery.relabel "containers" {
+	targets = discovery.docker.containers.targets
+
+	rule {
+		source_labels = ["__meta_docker_container_name"]
+		regex         = "/(.*)"
+		target_label  = "container"
+	}
+
+	// The Gonka component label, else the compose service, else the container name.
+	rule {
+		source_labels = ["__meta_docker_container_label_ai_gonka_component", "__meta_docker_container_label_com_docker_compose_service", "container"]
+		separator     = ";"
+		regex         = ";*([^;]+).*"
+		target_label  = "service"
+	}
+
+	rule {
+		source_labels = ["service"]
+		regex         = "gateway-v[0-9.]+"
+		replacement   = "gateway"
+		target_label  = "service"
+	}
+
+	rule {
+		source_labels = ["service"]
+		regex         = "(mlnode)-.+|edge-(caddy)"
+		replacement   = "$1$2"
+		target_label  = "service"
+	}
+
+	rule {
+		source_labels = ["service"]
+		regex         = "alloy|cadvisor|node-exporter|explorer|edge-api|payload-postgres|prometheus|grafana|public-grafana|blackbox"
+		action        = "drop"
+	}
+}
+
+loki.source.docker "containers" {
+	host       = "unix:///var/run/docker.sock"
+	targets    = discovery.relabel.containers.output
+	forward_to = [loki.process.push.receiver]
+}
+
+loki.relabel "journal" {
+	forward_to = []
+
+	rule {
+		source_labels = ["__journal__transport"]
+		regex         = "kernel"
+		replacement   = "kernel"
+		target_label  = "service"
+	}
+
+	rule {
+		source_labels = ["__journal__systemd_unit"]
+		regex         = "docker\\.service"
+		replacement   = "dockerd"
+		target_label  = "service"
+	}
+
+	rule {
+		source_labels = ["service"]
+		regex         = "kernel|dockerd"
+		action        = "keep"
+	}
+
+	rule {
+		source_labels = ["__journal_priority"]
+		regex         = "[0-4]"
+		action        = "keep"
+	}
+}
+
+loki.source.journal "system" {
+	relabel_rules = loki.relabel.journal.rules
+	forward_to    = [loki.process.push.receiver]
+}
+
+loki.process "push" {
+	forward_to = [loki.write.store.receiver]
+
+	// The first start reads the whole history Docker keeps; only the last hours go to the store.
+	stage.drop {
+		older_than          = "6h"
+		drop_counter_reason = "too_old"
+	}
+
+	stage.label_keep {
+		values = ["container", "service"]
+	}
+
+	stage.replace {
+		expression = "(?i)\\bbearer\\s+([A-Za-z0-9._~+/=-]{8,})"
+		replace    = "***"
+	}
+
+	stage.replace {
+		expression = "(?i)authorization[\"']?\\s*[:=]\\s*\\[?\\s*[\"']?(?:(?:basic|bearer|token)\\s+)?([^\\s\"',;\\]}]+)"
+		replace    = "***"
+	}
+
+	stage.replace {
+		expression = "(?i)api[_-]?key[\"']?\\s*[:=]\\s*[\"']?([^\\s\"'&,;}]+)"
+		replace    = "***"
+	}
+
+	stage.replace {
+		expression = "(?i)priv(?:ate)?[_-]?key[\"']?\\s*[:=]\\s*[\"']?([^\\s\"',;{}]+)"
+		replace    = "***"
+	}
+
+	stage.replace {
+		expression = "(?i)priv_?key\"\\s*:\\s*\\{[^}]*?\"value\"\\s*:\\s*\"([^\"]+)\""
+		replace    = "***"
+	}
+
+	stage.replace {
+		expression = "-----BEGIN [A-Z ]*PRIVATE KEY-----(.*)"
+		replace    = "***"
+	}
+
+	stage.replace {
+		expression = "^([A-Za-z0-9+/]{40,76}={0,2})$"
+		replace    = "***"
+	}
+
+	stage.replace {
+		expression = "(?i)mnemonic[\"']?\\s*[:=]\\s*[\"']?([^\"'\\n,;}]+)"
+		replace    = "***"
+	}
+
+	// A BIP-39 phrase: 12 to 24 lowercase words in a row.
+	stage.replace {
+		expression = "\\b((?:[a-z]{3,8}\\s){11,23}[a-z]{3,8})\\b"
+		replace    = "***"
+	}
+}
+
+loki.write "store" {
+	endpoint {
+		url = sys.env("LOGS_PUSH_URL")
+
+		basic_auth {
+			username = sys.env("LOGS_PUSH_USER")
+			password = sys.env("LOGS_PUSH_PASSWORD")
+		}
+
+		tls_config {
+			ca_file = "/etc/alloy/push-ca.crt"
+		}
+
+		// Keep retrying while the store is away; Docker still holds the lines that are not read yet.
+		max_backoff_period  = "1m"
+		max_backoff_retries = 0
+	}
+
+	external_labels = {
+		host = sys.env("LOGS_HOST"),
+	}
+}

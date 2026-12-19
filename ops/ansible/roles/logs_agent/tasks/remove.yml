@@ -1,0 +1,35 @@
+# Take the agent away. Docker keeps the container logs as before; the read positions go with -e logs_remove_data=true.
+- name: Read what is installed
+  ansible.builtin.stat:
+    path: "{{ logs_agent_dir }}/compose.yaml"
+  register: logs_agent_installed
+
+- name: Show what goes away
+  ansible.builtin.debug:
+    msg: "stop the agent: {{ logs_agent_installed.stat.exists }}; remove {{ logs_agent_dir }}"
+  changed_when: ansible_check_mode
+
+- name: Remove
+  when: not ansible_check_mode
+  block:
+    - name: Stop the agent
+      ansible.builtin.command: docker compose down {{ '-v' if logs_remove_data | bool else '' }}
+      args:
+        chdir: "{{ logs_agent_dir }}"
+      when: logs_agent_installed.stat.exists
+      changed_when: true
+
+    - name: Remove the agent directory
+      ansible.builtin.file:
+        path: "{{ logs_agent_dir }}"
+        state: absent
+
+    - name: Read the agent container
+      ansible.builtin.command: docker ps -aq --filter label=com.docker.compose.project=logs-agent
+      register: logs_agent_left
+      changed_when: false
+
+    - name: No agent container is left
+      ansible.builtin.assert:
+        that: logs_agent_left.stdout | length == 0
+        quiet: true
