@@ -4,6 +4,8 @@
     path: "{{ logs_store_dir }}/{{ item }}"
   loop: [push-password, push-ca.crt]
   delegate_to: "{{ logs_agent_store }}"
+  vars:
+    ansible_host: "{{ logs_agent_store_host }}"
   run_once: true
   register: logs_agent_store_files
 
@@ -19,6 +21,8 @@
     src: "{{ logs_store_dir }}/{{ item }}"
   loop: [push-password, push-ca.crt]
   delegate_to: "{{ logs_agent_store }}"
+  vars:
+    ansible_host: "{{ logs_agent_store_host }}"
   run_once: true
   register: logs_agent_store_read
   no_log: true
@@ -121,6 +125,7 @@
         return_content: true
       vars:
         logs_agent_query: sum(count_over_time({host="{{ monitoring_alias }}"}[3m]))
+        ansible_host: "{{ logs_agent_store_host }}"
       delegate_to: "{{ logs_agent_store }}"
       register: logs_agent_seen
       until: (logs_agent_seen.json.data.result | default([]) | length) > 0
@@ -133,6 +138,7 @@
         return_content: true
       vars:
         logs_agent_query: '{host="{{ monitoring_alias }}"}'
+        ansible_host: "{{ logs_agent_store_host }}"
       delegate_to: "{{ logs_agent_store }}"
       register: logs_agent_containers
 
