@@ -58,6 +58,27 @@ docker exec <inference> nginx -t && docker exec <inference> nginx -s reload
 docker rm -f dishonest-proxy
 ```
 
+## Slow decode (H7)
+
+`gpu_load.py` copies a buffer back and forth on the GPU of the host, next to the model. It stops when the first PoC after its start ends, or at `STOP_AT`.
+
+| Setting | Default |
+|---|---|
+| `STOP_AT` | required, a time with its offset, before the next PoC |
+| `START_AT` | now |
+| `BUFFER_MB` | 128 |
+| `STATE_URL` | `http://mlnode-308:8080/api/v1/state` |
+
+Start it after the PoC of the epoch, in the image of the ML node:
+
+```bash
+docker run -d --name gpu-load --gpus all --network <network of the ML node> -v <checkout>/testing/dishonest-host:/app:ro \
+  -e START_AT=<time> -e STOP_AT=<time> --entrypoint python3 <image of the ML node> /app/gpu_load.py
+docker logs -f gpu-load
+```
+
+The log has a line for each state of the ML node, the copy rate each minute and the reason of the stop. `docker rm -f gpu-load` stops it at once.
+
 ## Self-test
 
 ```bash
