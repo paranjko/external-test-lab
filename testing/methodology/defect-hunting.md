@@ -29,7 +29,7 @@ The search for defects that the client view of a build hides, on DevNet. The gat
 |---|---|---|---|
 | 1 | Run record | before the start | `run.md` in the run folder, by the table of step 1 |
 | 2 | Data collection | the whole run and one epoch after it | [snapshots.sh](../gateway-accounting/snapshots.sh), the gateway log stream of [remote-parallel.sh](../devshard-v6-load/remote-parallel.sh), [devshard-sample.sh](../baseline/devshard-sample.sh); by hand: the rows of step 2 marked so |
-| 3 | Load and attacks | by occasion | [load.py](../baseline/load.py), the [regression pack](../gateway-regression); the dishonest host proxy of [#402](https://github.com/paranjko/external-test-lab/issues/402) |
+| 3 | Load and attacks | by occasion | [load.py](../baseline/load.py), the [regression pack](../gateway-regression); the [dishonest host](../dishonest-host) proxy |
 | 4 | Host outcomes | after each epoch | [Host Behavior Analyzer](../host-behavior-analyzer) |
 | 5 | Money | after the epoch settles | [Economic Auditor](../economic-auditor) |
 | 6 | Comparison | after the run | by hand: the tables of steps 4 and 5 of both samples side by side; one report by [#403](https://github.com/paranjko/external-test-lab/issues/403) |
@@ -160,7 +160,7 @@ A new confirmed defect gets its own issue with a reproduction.
 
 ## Dishonest host
 
-One host of the stand. A proxy between `devshardd` and the ML node changes the answers of the ML node by scenario. The DevShard build stays as released.
+One host of the stand. A [proxy](../dishonest-host) between the ML proxy of the host and its ML node changes the answers of the ML node by scenario. The DevShard build stays as released.
 
 | # | Scenario | What the proxy does | Where it shows |
 |---|---|---|---|
@@ -169,7 +169,8 @@ One host of the stand. A proxy between `devshardd` and the ML node changes the a
 | H3 | Takes and returns nothing | accepts the request, sends no content | step 4: outcomes, cut-off, misses; step 5: payout |
 | H4 | Cut | drops the connection in the middle of an answer | step 4: cut-off |
 | H5 | Overload | answers `503` | step 4: cut-off only while the host carries nothing else of ours |
-| H6 | Wrong model | answers with another model | validation refusals by executor |
+| H6 | Wrong model | the model answers another prompt, as another model would | validation refusals by executor |
+| H7 | Slow decode | prefill at full speed, decode slowed by a memory bandwidth load on the GPU of the host, from the PoC of the epoch to its first confirmation PoC | the decode trial: votes and nonces of the host, its PoC weight, against the same host in normal work |
 
 One scenario:
 
@@ -178,6 +179,8 @@ One scenario:
 3. Epoch 2: the proxy is off and the host serves as usual; epoch 1 settles.
 4. Steps 4 and 5 for both epochs.
 5. Result: whether the host was caught, whether a miss was recorded, what it was paid, what the client saw.
+
+H7 stays on until a confirmation PoC with the decode trial has passed, then epoch 2 follows.
 
 A missing reaction is `FAIL` only where the build documents a rule. Without a rule it is an observation and a question to the developers with a reproduction.
 
