@@ -123,9 +123,11 @@ def check_digest(web, body, assets):
         real = (asset.get("digest") or "").removeprefix("sha256:")
         if f"{name}.sha256" in names:
             side = next(a for a in assets if a["name"] == f"{name}.sha256")
-            said = web.text(side["browser_download_url"]).split()[:1]
-            if real and said and said[0].lower() != real:
-                missing.append(f"`{name}`: `{name}.sha256` says `{said[0]}`, GitHub gives `{real}`")
+            said = (web.text(side["browser_download_url"]).split() or [""])[0].lower()
+            if not re.fullmatch(r"[0-9a-f]{64}", said):
+                missing.append(f"`{name}`: `{name}.sha256` holds no checksum")
+            elif real and said != real:
+                missing.append(f"`{name}`: `{name}.sha256` says `{said}`, GitHub gives `{real}`")
             else:
                 found.append(f"`{name}` has `{name}.sha256`")
         elif real and real in body:
@@ -211,6 +213,20 @@ def check_features(web, repo, features, sha, commits):
     return status, out or [f"all {len(features)} are in the build"]
 
 
+def since(web, repo, baseline, sha):
+    """An unpaged comparison stops at 250 commits."""
+    total, commits, page = None, [], 1
+    while True:
+        cmp = web.api(f"/repos/{repo}/compare/{quote(baseline)}...{sha}?per_page=100&page={page}") or {}
+        if page == 1:
+            total = cmp.get("total_commits")
+        got = [{"sha": c["sha"], "message": c["commit"]["message"]} for c in cmp.get("commits", [])]
+        commits += got
+        if not got or len(commits) >= (total or 0):
+            return total, commits
+        page += 1
+
+
 def intake(web, repo, tag, baseline=None, features=None):
     release = web.api(f"/repos/{repo}/releases/tags/{quote(tag)}")
     if not release:
@@ -220,11 +236,7 @@ def intake(web, repo, tag, baseline=None, features=None):
         raise SystemExit(f"tag {tag} points at no commit in {repo}")
     sha, body = commit["sha"], release.get("body") or ""
     baseline = baseline or previous(web.api(f"/repos/{repo}/releases?per_page=100") or [], release)
-    total, commits = None, []
-    if baseline:
-        cmp = web.api(f"/repos/{repo}/compare/{quote(baseline)}...{sha}") or {}
-        total = cmp.get("total_commits")
-        commits = [{"sha": c["sha"], "message": c["commit"]["message"]} for c in cmp.get("commits", [])]
+    total, commits = since(web, repo, baseline, sha) if baseline else (None, [])
     results = [
         check_digest(web, body, release.get("assets") or []),
         check_protocol(body),

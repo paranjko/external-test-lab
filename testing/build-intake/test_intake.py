@@ -27,8 +27,10 @@ See [the upgrade guide](https://github.com/gonka-ai/gonka/blob/main/docs/gateway
 
 
 class FakeWeb:
-    def __init__(self, body, assets=(), run="success", run_sha=SHA, tags=None, merged=(2166,), checks=()):
+    def __init__(self, body, assets=(), run="success", run_sha=SHA, tags=None, merged=(2166,), checks=(),
+                 commits=("fix the stall window (#2166)", "pick the retry fix (#2200)"), side=f"{ZIP}  devshardd.zip\n"):
         self.body, self.assets, self.run, self.run_sha = body, list(assets), run, run_sha
+        self.commits, self.side = [{"sha": f"{i:040x}", "commit": {"message": m}} for i, m in enumerate(commits)], side
         self.tags = {"v6.1.0": D1} if tags is None else tags
         self.merged, self.checks = merged, list(checks)
 
@@ -51,15 +53,13 @@ class FakeWeb:
                 {"tag_name": "devshard/v6.0.0", "published_at": "2026-11-02T09:10:17Z"},
                 {"tag_name": "release/gateway/v6.0.4", "published_at": "2026-12-03T12:08:12Z"},
             ]
-        if path == f"{base}/compare/devshard/v6.0.0...{SHA}":
-            return {
-                "status": "ahead",
-                "total_commits": 2,
-                "commits": [
-                    {"sha": "c" * 40, "commit": {"message": "fix the stall window (#2166)"}},
-                    {"sha": "d" * 40, "commit": {"message": "pick the retry fix (#2200)"}},
-                ],
-            }
+        if path.startswith(f"{base}/compare/devshard/v6.0.0...{SHA}"):
+            query = dict(part.split("=") for part in path.partition("?")[2].split("&") if part)
+            size, page = int(query.get("per_page", 250)), int(query.get("page", 1))
+            if "page" not in query:
+                size = min(size, 250)
+            shown = self.commits[size * (page - 1) : size * page]
+            return {"status": "ahead", "total_commits": len(self.commits), "commits": shown}
         if path.startswith(f"{base}/commits/{SHA}/check-runs"):
             return {"check_runs": self.checks}
         if path == f"{base}/actions/runs/77":
@@ -73,7 +73,7 @@ class FakeWeb:
         return None
 
     def text(self, url):
-        return f"{ZIP}  devshardd.zip\n"
+        return self.side
 
     def digest(self, image, ref):
         return self.tags.get(ref) or (ref if ref in self.tags.values() else None)
@@ -123,6 +123,15 @@ class Intake(unittest.TestCase):
         self.assertEqual(rows["Digest"]["status"], "FAIL")
         self.assertIn("GitHub gives", rows["Digest"]["found"][0])
 
+    def test_a_checksum_file_without_a_checksum(self):
+        zipped = {"name": "devshardd.zip", "digest": "sha256:" + ZIP, "browser_download_url": "u"}
+        side = {"name": "devshardd.zip.sha256", "browser_download_url": "u"}
+        for text in ("", " \n", "<html>Not Found</html>", ZIP[:40]):
+            rows, _ = statuses(FakeWeb(GOOD, [zipped, side], side=text))
+            self.assertEqual(rows["Digest"]["status"], "FAIL", text)
+            self.assertIn("`devshardd.zip`: `devshardd.zip.sha256` holds no checksum", rows["Digest"]["found"])
+        self.assertEqual(statuses(FakeWeb(GOOD, [zipped, side], side=ZIP.upper()))[0]["Digest"]["status"], "PASS")
+
     def test_a_ci_run_that_failed_or_ran_on_another_commit(self):
         self.assertEqual(statuses(FakeWeb(GOOD, run="failure"))[0]["Passing CI run"]["status"], "FAIL")
         rows, _ = statuses(FakeWeb(GOOD, run_sha=OLD))
@@ -146,6 +155,13 @@ class Intake(unittest.TestCase):
             rows["Required features"]["found"],
             ["#2300 not merged: not merged", "#2400 merged elsewhere: merged, not in the build"],
         )
+
+    def test_a_cherry_pick_past_the_first_250_commits(self):
+        commits = [f"change {i}" for i in range(310)]
+        commits[280] = "pick the retry fix (#2200)"
+        rows, report = statuses(FakeWeb(GOOD, merged=(2200,), commits=commits), [("2200", "retry, cherry-picked")])
+        self.assertEqual(report["commits_since_baseline"], 310)
+        self.assertEqual(rows["Required features"]["status"], "PASS")
 
     def test_the_command_line(self):
         with tempfile.TemporaryDirectory() as tmp:
