@@ -31,6 +31,11 @@ class FakeWeb:
                  commits=("fix the stall window (#2166)", "pick the retry fix (#2200)"), side=f"{ZIP}  devshardd.zip\n"):
         self.body, self.assets, self.run, self.run_sha = body, list(assets), run, run_sha
         self.commits, self.side = [{"sha": f"{i:040x}", "commit": {"message": m}} for i, m in enumerate(commits)], side
+        self.releases = [
+            {"tag_name": "devshard/v6.1.0", "published_at": "2026-12-09T15:34:25Z"},
+            {"tag_name": "devshard/v6.0.0", "published_at": "2026-11-02T09:10:17Z"},
+            {"tag_name": "release/gateway/v6.0.4", "published_at": "2026-12-03T12:08:12Z"},
+        ]
         self.tags = {"v6.1.0": D1} if tags is None else tags
         self.merged, self.checks = merged, list(checks)
 
@@ -48,11 +53,8 @@ class FakeWeb:
         if path == f"{base}/commits/devshard/v6.1.0":
             return {"sha": SHA}
         if path.startswith(f"{base}/releases?"):
-            return [
-                {"tag_name": "devshard/v6.1.0", "published_at": "2026-12-09T15:34:25Z"},
-                {"tag_name": "devshard/v6.0.0", "published_at": "2026-11-02T09:10:17Z"},
-                {"tag_name": "release/gateway/v6.0.4", "published_at": "2026-12-03T12:08:12Z"},
-            ]
+            page = int(dict(part.split("=") for part in path.partition("?")[2].split("&")).get("page", 1))
+            return self.releases[100 * (page - 1) : 100 * page]
         if path.startswith(f"{base}/compare/devshard/v6.0.0...{SHA}"):
             query = dict(part.split("=") for part in path.partition("?")[2].split("&") if part)
             size, page = int(query.get("per_page", 250)), int(query.get("page", 1))
@@ -123,6 +125,17 @@ class Intake(unittest.TestCase):
         self.assertEqual(rows["Digest"]["status"], "FAIL")
         self.assertIn("GitHub gives", rows["Digest"]["found"][0])
 
+    def test_a_checksum_in_the_release_for_a_binary_without_a_github_digest(self):
+        bare = {"name": "devshardd.zip", "digest": None, "browser_download_url": "u"}
+        rows, _ = statuses(FakeWeb(GOOD + f"`{ZIP.upper()}  devshardd.zip`\n", [bare]))
+        self.assertEqual(rows["Digest"]["status"], "PASS")
+        self.assertIn("GitHub gives no digest to compare", rows["Digest"]["found"][-1])
+        self.assertEqual(statuses(FakeWeb(GOOD + f"other.zip {ZIP}\n", [bare]))[0]["Digest"]["status"], "FAIL")
+        known = dict(bare, digest="sha256:" + "3" * 64)
+        rows, _ = statuses(FakeWeb(GOOD + f"{ZIP}  devshardd.zip\n", [known]))
+        self.assertEqual(rows["Digest"]["status"], "FAIL")
+        self.assertIn(f"`devshardd.zip`: the release says `{ZIP}`, GitHub gives `{'3' * 64}`", rows["Digest"]["found"])
+
     def test_a_checksum_file_without_a_checksum(self):
         zipped = {"name": "devshardd.zip", "digest": "sha256:" + ZIP, "browser_download_url": "u"}
         side = {"name": "devshardd.zip.sha256", "browser_download_url": "u"}
@@ -155,6 +168,12 @@ class Intake(unittest.TestCase):
             rows["Required features"]["found"],
             ["#2300 not merged: not merged", "#2400 merged elsewhere: merged, not in the build"],
         )
+
+    def test_a_baseline_past_the_first_100_releases(self):
+        web = FakeWeb(GOOD)
+        newer = [{"tag_name": f"release/v0.3.{i}", "published_at": "2026-12-10T00:00:00Z"} for i in range(100)]
+        web.releases = newer + web.releases
+        self.assertEqual(statuses(web)[1]["baseline"], "devshard/v6.0.0")
 
     def test_a_cherry_pick_past_the_first_250_commits(self):
         commits = [f"change {i}" for i in range(310)]

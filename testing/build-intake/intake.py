@@ -94,9 +94,28 @@ def previous(releases, release):
     return max(older, key=lambda r: r["published_at"])["tag_name"] if older else None
 
 
+def releases(web, repo):
+    out, page = [], 1
+    while True:
+        got = web.api(f"/repos/{repo}/releases?per_page=100&page={page}") or []
+        out += got
+        if len(got) < 100:
+            return out
+        page += 1
+
+
 def contains(web, repo, ancestor, sha):
     cmp = web.api(f"/repos/{repo}/compare/{quote(ancestor)}...{sha}")
     return bool(cmp) and cmp.get("status") in ("ahead", "identical")
+
+
+def stated(body, name):
+    """The SHA-256 the release body gives on a line that names the file."""
+    for line in body.splitlines():
+        found = re.search(r"\b[0-9a-fA-F]{64}\b", line) if name in line else None
+        if found:
+            return found[0].lower()
+    return None
 
 
 def check_digest(web, body, assets):
@@ -132,6 +151,10 @@ def check_digest(web, body, assets):
                 found.append(f"`{name}` has `{name}.sha256`")
         elif real and real in body:
             found.append(f"`{name}` checksum is in the release")
+        elif stated(body, name) and not real:
+            found.append(f"`{name}` checksum is in the release; GitHub gives no digest to compare")
+        elif stated(body, name):
+            missing.append(f"`{name}`: the release says `{stated(body, name)}`, GitHub gives `{real}`")
         else:
             missing.append(f"`{name}` has no checksum in the release" + (f"; GitHub gives `{real}`" if real else ""))
     if not found and not missing:
@@ -235,7 +258,7 @@ def intake(web, repo, tag, baseline=None, features=None):
     if not commit:
         raise SystemExit(f"tag {tag} points at no commit in {repo}")
     sha, body = commit["sha"], release.get("body") or ""
-    baseline = baseline or previous(web.api(f"/repos/{repo}/releases?per_page=100") or [], release)
+    baseline = baseline or previous(releases(web, repo), release)
     total, commits = since(web, repo, baseline, sha) if baseline else (None, [])
     results = [
         check_digest(web, body, release.get("assets") or []),
