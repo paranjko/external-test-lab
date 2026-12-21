@@ -488,7 +488,8 @@ def main(argv=None):
     sys.stdout.write(markdown(args.title, a, by_run))
     if args.json:
         with open(args.json, "w") as fh:
-            json.dump({"log": a.log, "skipped_snapshots": a.skipped, "client": a.client_rows(by_run),
+            json.dump({"log": a.log, "epochs": [list(e) for e in a.cal.epochs],
+                       "skipped_snapshots": a.skipped, "client": a.client_rows(by_run),
                        "requests": a.request_rows(by_run),
                        "hosts": a.host_rows(by_run),
                        "hosts_per_epoch": a.protocol_rows(by_run), "quarantine": a.quarantine_rows()}, fh, indent=1)
