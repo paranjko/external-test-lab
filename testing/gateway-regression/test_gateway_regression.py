@@ -10,24 +10,29 @@ ADMIN = "admin-key-for-the-self-test-00002"
 BASELINE = "baseline-key-for-the-self-test-03"
 HARD_MODEL = "Qwen/Qwen3-8B"
 FAST = ["--stall", "2", "--same", "2", "--fresh", "3", "--parallel", "4", "--drop-wait", "0.3",
-        "--hard-repeats", "2", "--poc-window", "1", "--poc-interval", "0.2", "--chain-poll", "0.2"]
+        "--hard-repeats", "2", "--poc-window", "1", "--poc-interval", "0.2", "--chain-poll", "0.2",
+        "--slow-pause", "0.6", "--slow-tokens", "3000", "--drop-streams", "2", "--drop-tokens", "3000"]
+LONG = {"max_words": 3000}
 
 
-def run(groups, faults=(), admin=True, extra=(), extra_env=None, models=("m/one", "m/two")):
-    with Stub(CLIENT, ADMIN, models=models, faults=faults) as stub, tempfile.TemporaryDirectory() as tmp:
+def run(groups, faults=(), admin=True, extra=(), extra_env=None, models=("m/one", "m/two"), stub_kw=None):
+    with Stub(CLIENT, ADMIN, models=models, faults=faults, **(stub_kw or {})) as stub, \
+            tempfile.TemporaryDirectory() as tmp:
         env = {"GATEWAY_URL": stub.url, "GATEWAY_CLIENT_KEY": CLIENT,
                "GATEWAY_CHAIN_RPC": stub.url + "/chain-rpc", "GATEWAY_CHAIN_API": stub.url + "/chain-api"}
         if admin:
             env["GATEWAY_ADMIN_KEY"] = ADMIN
         env.update(extra_env or {})
-        report = os.path.join(tmp, "report.json")
+        report, requests = os.path.join(tmp, "report.json"), os.path.join(tmp, "requests.jsonl")
         out = io.StringIO()
-        argv = FAST + ["--report", report] + [a for g in groups for a in ("--group", g)] + list(extra)
+        argv = FAST + ["--report", report, "--requests", requests]
+        argv += [a for g in groups for a in ("--group", g)] + list(extra)
         with contextlib.redirect_stdout(out):
             code = gr.main(argv, env)
-        with open(report) as f:
-            raw = f.read()
-        return code, json.loads(raw)["results"], out.getvalue() + raw, stub
+        with open(report) as f, open(requests) as q:
+            raw, sent = f.read(), q.read()
+        stub.sent = [json.loads(line) for line in sent.splitlines()]
+        return code, json.loads(raw)["results"], out.getvalue() + raw + sent, stub
 
 
 def verdicts(rows, group):
@@ -36,7 +41,7 @@ def verdicts(rows, group):
 
 class Healthy(unittest.TestCase):
     def test_every_group_passes(self):
-        groups = [g for g in gr.GROUPS if g != "hard-prompts"]
+        groups = [g for g in gr.GROUPS if g not in ("hard-prompts", "slow-reader", "poc-drop")]
         code, rows, text, _ = run(groups)
         failed = [r for r in rows if r["verdict"] != "PASS"]
         self.assertEqual(failed, [])
@@ -44,6 +49,54 @@ class Healthy(unittest.TestCase):
         self.assertEqual({r["group"] for r in rows}, set(groups))
         self.assertNotIn(CLIENT, text)
         self.assertNotIn(ADMIN, text)
+
+    def test_new_groups_run_only_when_named(self):
+        self.assertEqual(set(gr.GROUPS) - set(gr.DEFAULT_GROUPS), {"slow-reader", "poc-start", "poc-drop"})
+
+    def test_every_request_is_written_down(self):
+        _, _, text, stub = run(["keys", "stream-drop"])
+        ends = [(r["group"], r["status"], r["end"]) for r in stub.sent]
+        self.assertEqual(ends, [("keys", 401, "refused"), ("stream-drop", 200, "dropped"),
+                                ("stream-drop", 200, "answered")])
+        self.assertTrue(all(r["request"] and r["sent"].endswith("Z") and r["model"] == "m/one" for r in stub.sent))
+        self.assertTrue(stub.sent[1]["id"].startswith("chatcmpl-"))
+        self.assertNotIn(CLIENT, text)
+
+    def test_slow_reader_gets_the_rest_of_the_stream(self):
+        code, rows, _, stub = run(["slow-reader"], stub_kw=dict(LONG, chunk_delay=0))
+        got = verdicts(rows, "slow-reader")
+        self.assertEqual(got, {"m/one: client stops reading for 0.6 s": "INFO", "m/one: next request": "PASS",
+                               "m/two: client stops reading for 0.6 s": "INFO", "m/two: next request": "PASS"})
+        self.assertTrue(all("[DONE]" in r["detail"] for r in rows if r["verdict"] == "INFO"), rows)
+        self.assertEqual((code, stub.counts["slow_reader"]), (0, 2))
+        self.assertEqual([r["end"] for r in stub.sent if "-slow-" in r["request"]], ["answered", "answered"])
+
+    def test_slow_reader_cut_by_the_gateway_is_reported(self):
+        code, rows, _, stub = run(["slow-reader"], faults=["slow_cut"], stub_kw=dict(LONG, chunk_delay=0))
+        cut = [r["detail"] for r in rows if r["verdict"] == "INFO"]
+        self.assertTrue(len(cut) == 2 and all(d.startswith("the stream was cut: no [DONE]") for d in cut), rows)
+        self.assertEqual((code, stub.counts["slow_cut"]), (0, 2))
+        self.assertEqual([r["end"] for r in stub.sent if "-slow-" in r["request"]], ["cut", "cut"])
+
+    def test_slow_reader_without_content_is_skipped(self):
+        code, rows, _, _ = run(["slow-reader"], faults=["empty_answers"])
+        self.assertEqual(set(verdicts(rows, "slow-reader").values()), {"SKIP"})
+
+    def test_streams_are_dropped_at_the_poc_start(self):
+        code, rows, _, stub = run(["poc-drop"], stub_kw=LONG)
+        self.assertEqual(verdicts(rows, "poc-drop"), {"m/one: client drops its streams at the PoC start": "PASS",
+                                                      "m/two: client drops its streams at the PoC start": "PASS"})
+        self.assertTrue(all("2 open streams dropped (2 with content)" in r["detail"] for r in rows), rows)
+        self.assertEqual((code, stub.counts["client_cancelled"]), (0, 4))
+        dropped = [r for r in stub.sent if r["end"] == "dropped"]
+        self.assertEqual((len(dropped), {r["group"] for r in dropped}), (4, {"poc-drop"}))
+
+    def test_poc_drop_skips_without_an_open_stream_or_the_chain(self):
+        code, rows, _, _ = run(["poc-drop"], extra=["--drop-streams", "0"])
+        self.assertEqual(set(verdicts(rows, "poc-drop").values()), {"SKIP"})
+        self.assertTrue(all("no stream was open at the start" in r["detail"] for r in rows), rows)
+        _, rows, _, _ = run(["poc-drop"], extra_env={"GATEWAY_CHAIN_RPC": "", "GATEWAY_CHAIN_API": ""})
+        self.assertEqual(verdicts(rows, "poc-drop"), {"client drops its streams at the PoC start": "SKIP"})
 
     def test_smoke_covers_every_model_both_ways(self):
         _, rows, _, _ = run(["smoke"])
@@ -251,6 +304,20 @@ class Faults(unittest.TestCase):
                                extra_env={"GATEWAY_CHAIN_RPC": "", "GATEWAY_CHAIN_API": ""})
         self.assertEqual(verdicts(rows, "smoke")["m/one non-stream"], "FAIL")
         self.assertEqual(code, 1)
+
+    def test_slow_reader_breaks_later_requests(self):
+        code, rows, _, _ = run(["slow-reader"], faults=["slow_breaks"], stub_kw=dict(LONG, chunk_delay=0))
+        self.assertEqual(code, 1)
+        self.assertEqual(verdicts(rows, "slow-reader")["m/one: next request"], "FAIL")
+
+    def test_poc_drop_breaks_later_requests(self):
+        code, rows, _, _ = run(["poc-drop"], faults=["drop_breaks"], stub_kw=LONG)
+        self.assertEqual((code, set(verdicts(rows, "poc-drop").values())), (1, {"FAIL"}))
+
+    def test_poc_drop_with_a_model_the_chain_did_not_keep(self):
+        _, rows, _, _ = run(["poc-drop"], faults=["preserve_first_only"], stub_kw=LONG)
+        self.assertEqual(verdicts(rows, "poc-drop"), {"m/one: client drops its streams at the PoC start": "PASS",
+                                                      "m/two: client drops its streams at the PoC start": "SKIP"})
 
     def test_drop_breaks_later_requests(self):
         self.assert_fail(["stream-drop"], "drop_breaks", "stream-drop", "client drops mid-stream")
