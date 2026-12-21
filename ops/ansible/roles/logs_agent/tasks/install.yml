@@ -119,12 +119,13 @@
       register: logs_agent_up
       changed_when: logs_agent_up.stderr is search('Creat|Recreat|Start')
 
+    # The first start reads the whole Docker log history, up to half an hour: fresh lines come after it.
     - name: Logs of this host reach the store
       ansible.builtin.uri:
         url: http://127.0.0.1:3100/loki/api/v1/query?query={{ logs_agent_query | urlencode }}
         return_content: true
       vars:
-        logs_agent_query: sum(count_over_time({host="{{ monitoring_alias }}"}[3m]))
+        logs_agent_query: sum(count_over_time({host="{{ monitoring_alias }}"}[6h]))
         ansible_host: "{{ logs_agent_store_host }}"
       delegate_to: "{{ logs_agent_store }}"
       register: logs_agent_seen
@@ -151,7 +152,7 @@
     - name: Report
       ansible.builtin.debug:
         msg:
-          - "lines in the last 3 min: {{ logs_agent_seen.json.data.result[0].value[1] }}; agent {{ logs_agent_stats.stdout }}"
+          - "lines of the last 6 h: {{ logs_agent_seen.json.data.result[0].value[1] }}; agent {{ logs_agent_stats.stdout }}"
           - "in the store: {{ logs_agent_containers.json.data | default([]) | sort | join(' ') }}"
           - "running: {{ logs_agent_running | sort | join(' ') }}"
       vars:
