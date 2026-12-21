@@ -136,6 +136,15 @@ class Intake(unittest.TestCase):
         self.assertEqual(rows["Digest"]["status"], "FAIL")
         self.assertIn(f"`devshardd.zip`: the release says `{ZIP}`, GitHub gives `{'3' * 64}`", rows["Digest"]["found"])
 
+    def test_a_checksum_in_the_release_in_upper_case_or_of_another_file(self):
+        zipped = {"name": "devshardd.zip", "digest": "sha256:" + "ab" * 32, "browser_download_url": "u"}
+        rows, _ = statuses(FakeWeb(GOOD + f"SHA256 (devshardd.zip) = {'AB' * 32}.\n", [zipped]))
+        self.assertEqual((rows["Digest"]["status"], rows["Digest"]["found"][-1]),
+                         ("PASS", "`devshardd.zip` checksum is in the release"))
+        bare = dict(zipped, digest=None)
+        for line in (f"{ZIP}  devshardd.zip.asc", f"{ZIP}  old-devshardd.zip", f"{ZIP}  devshardd.zipx"):
+            self.assertEqual(statuses(FakeWeb(GOOD + line + "\n", [bare]))[0]["Digest"]["status"], "FAIL", line)
+
     def test_a_checksum_file_without_a_checksum(self):
         zipped = {"name": "devshardd.zip", "digest": "sha256:" + ZIP, "browser_download_url": "u"}
         side = {"name": "devshardd.zip.sha256", "browser_download_url": "u"}

@@ -111,8 +111,9 @@ def contains(web, repo, ancestor, sha):
 
 def stated(body, name):
     """The SHA-256 the release body gives on a line that names the file."""
+    named = re.compile(rf"(?<![\w.-]){re.escape(name)}(?![\w-]|\.\w)")
     for line in body.splitlines():
-        found = re.search(r"\b[0-9a-fA-F]{64}\b", line) if name in line else None
+        found = re.search(r"\b[0-9a-fA-F]{64}\b", line) if named.search(line) else None
         if found:
             return found[0].lower()
     return None
@@ -139,7 +140,7 @@ def check_digest(web, body, assets):
         name = asset["name"]
         if name.endswith(".sha256"):
             continue
-        real = (asset.get("digest") or "").removeprefix("sha256:")
+        real = (asset.get("digest") or "").removeprefix("sha256:").lower()
         if f"{name}.sha256" in names:
             side = next(a for a in assets if a["name"] == f"{name}.sha256")
             said = (web.text(side["browser_download_url"]).split() or [""])[0].lower()
@@ -149,7 +150,7 @@ def check_digest(web, body, assets):
                 missing.append(f"`{name}`: `{name}.sha256` says `{said}`, GitHub gives `{real}`")
             else:
                 found.append(f"`{name}` has `{name}.sha256`")
-        elif real and real in body:
+        elif real and (real in body.lower() or stated(body, name) == real):
             found.append(f"`{name}` checksum is in the release")
         elif stated(body, name) and not real:
             found.append(f"`{name}` checksum is in the release; GitHub gives no digest to compare")
