@@ -205,7 +205,7 @@ class Compare(unittest.TestCase):
             born = health_log(tmp, ("08:40:00", "gw", new, 300, " | rejections r 7"),
                               ("08:55:00", "gw", new, 320, " | rejections r 9"))
             b = compare.Sample("6.0.3", "node0", "100", hba(), health=compare.read_health(born, "gw"))
-            self.assertEqual(b.process()["limiter_refusals"], 9)
+            self.assertEqual((b.process()["restarts"], b.process()["limiter_refusals"]), (1, 9))
             with open(born, "w", encoding="utf-8") as fh:
                 fh.write("2026-12-10T08:40:00Z health gw restarts/started/status=? | mem 1GiB / 121.5GiB | rss 300MiB "
                          "| rejections r 7\n")
@@ -215,9 +215,10 @@ class Compare(unittest.TestCase):
     def test_a_health_line_without_a_rejection_counter(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = health_log(tmp, ("08:10:00", "gw", "2026-12-04T08:40:50Z", 900, " | rejections none | image x y"),
-                              ("08:25:00", "gw", "2026-12-04T08:40:50Z", 950, " | rejections r 3 | image x y"))
+                              ("08:25:00", "gw", "2026-12-04T08:40:50Z", 950, " | rejections r 3 | image x y"),
+                              ("08:40:00", "gw", "2026-12-04T08:40:50Z", 950, " | rejections r 1.234567e+06; q 4 | image x y"))
             a = compare.Sample("6.0.3", "node0", "100", hba(), health=compare.read_health(path, "gw"))
-            self.assertEqual((a.process()["lines"], a.process()["limiter_refusals"]), (2, 3))
+            self.assertEqual((a.process()["lines"], a.process()["limiter_refusals"]), (3, 1234571))
 
     def test_an_analyzer_output_without_epochs_is_refused(self):
         old = hba()

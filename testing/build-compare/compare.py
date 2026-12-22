@@ -61,7 +61,7 @@ def read_health(path, host):
         for line in fh:
             m = HEALTH.match(line)
             if m and (not host or m["host"] == host):
-                rej = sum(int(part.split()[-1]) for part in (m["rej"] or "").split(";")
+                rej = sum(int(float(part.split()[-1])) for part in (m["rej"] or "").split(";")
                           if part.strip() not in ("", "none"))
                 lines.append((m["time"], m["started"], int(m["rss"]), rej))
     return lines
@@ -122,7 +122,8 @@ class Sample:
                 last = 0 if since(started, start) else (before[-1] if before else rej)
             refusals += rej - last if rej >= last else rej
             last = rej
-        return {"lines": len(inside), "restarts": len({h[1] for h in inside}) - 1,
+        restarts = len({h[1] for h in inside}) - 1 + since(inside[0][1], start)
+        return {"lines": len(inside), "restarts": restarts,
                 "rss_first_mib": inside[0][2], "rss_max_mib": max(h[2] for h in inside),
                 "limiter_refusals": refusals}
 
