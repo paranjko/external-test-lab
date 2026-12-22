@@ -194,6 +194,24 @@ class Compare(unittest.TestCase):
             self.assertEqual(none.process()["lines"], 0)
             self.assertIn("| Restarts | 0 | — |", compare.markdown(compare.compare(before, none), "T"))
 
+    def test_a_restart_inside_the_sample_counts_the_new_process_in_full(self):
+        old, new = "2026-12-04T08:40:50Z", "2026-12-10T08:30:00Z"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = health_log(tmp, ("08:10:00", "gw", old, 900, " | rejections r 10"),
+                              ("08:40:00", "gw", new, 300, " | rejections r 20"),
+                              ("08:55:00", "gw", new, 320, " | rejections r 26"))
+            a = compare.Sample("6.0.3", "node0", "100", hba(), health=compare.read_health(path, "gw"))
+            self.assertEqual((a.process()["restarts"], a.process()["limiter_refusals"]), (1, 26))
+            born = health_log(tmp, ("08:40:00", "gw", new, 300, " | rejections r 7"),
+                              ("08:55:00", "gw", new, 320, " | rejections r 9"))
+            b = compare.Sample("6.0.3", "node0", "100", hba(), health=compare.read_health(born, "gw"))
+            self.assertEqual(b.process()["limiter_refusals"], 9)
+            with open(born, "w", encoding="utf-8") as fh:
+                fh.write("2026-12-10T08:40:00Z health gw restarts/started/status=? | mem 1GiB / 121.5GiB | rss 300MiB "
+                         "| rejections r 7\n")
+            c = compare.Sample("6.0.3", "node0", "100", hba(), health=compare.read_health(born, "gw"))
+            self.assertEqual((c.process()["lines"], c.process()["limiter_refusals"]), (1, 0))
+
     def test_a_health_line_without_a_rejection_counter(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = health_log(tmp, ("08:10:00", "gw", "2026-12-04T08:40:50Z", 900, " | rejections none | image x y"),

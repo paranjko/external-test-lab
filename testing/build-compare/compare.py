@@ -26,6 +26,13 @@ def instant(text):
     return datetime.datetime.fromisoformat(text[:19]).replace(tzinfo=datetime.timezone.utc)
 
 
+def since(text, start):
+    try:
+        return instant(text) >= start
+    except ValueError:
+        return False
+
+
 def merge(rows, key):
     """Rows summed by key. A percentile is kept only where the key has one row."""
     out = collections.OrderedDict()
@@ -106,11 +113,14 @@ class Sample:
         inside = [h for h in self.health if start <= instant(h[0]) <= end]
         if not inside:
             return {"lines": 0, "restarts": None, "rss_first_mib": None, "rss_max_mib": None, "limiter_refusals": None}
-        # The counter baseline: the last line before the sample, if the same process wrote it.
+        # A process that started inside the sample counts from zero, an older one from its last line before it.
         before = [h[3] for h in self.health if instant(h[0]) < start and h[1] == inside[0][1]]
-        refusals, last = 0, before[-1] if before else None
-        for _, _, _, rej in inside:
-            refusals += rej - last if last is not None and rej >= last else (rej if last is not None else 0)
+        refusals, last, process = 0, 0, None
+        for _, started, _, rej in inside:
+            if started != process:
+                process = started
+                last = 0 if since(started, start) else (before[-1] if before else rej)
+            refusals += rej - last if rej >= last else rej
             last = rej
         return {"lines": len(inside), "restarts": len({h[1] for h in inside}) - 1,
                 "rss_first_mib": inside[0][2], "rss_max_mib": max(h[2] for h in inside),
