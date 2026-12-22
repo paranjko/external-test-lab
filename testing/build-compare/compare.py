@@ -54,7 +54,8 @@ def read_health(path, host):
         for line in fh:
             m = HEALTH.match(line)
             if m and (not host or m["host"] == host):
-                rej = sum(int(part.split()[-1]) for part in (m["rej"] or "").split(";") if part.strip())
+                rej = sum(int(part.split()[-1]) for part in (m["rej"] or "").split(";")
+                          if part.strip() not in ("", "none"))
                 lines.append((m["time"], m["started"], int(m["rss"]), rej))
     return lines
 
@@ -69,7 +70,9 @@ class Sample:
         self.seconds = (instant(self.end) - instant(self.start)).total_seconds()
         self.escrows = None
         if ea is not None:
-            self.escrows = [e for e in ea["escrows"] if not gateway or e["gateway"] == gateway]
+            epochs = {e[0] for e in self.epochs}
+            self.escrows = [e for e in ea["escrows"]
+                            if (not gateway or e["gateway"] == gateway) and e["epoch"] in epochs]
         self.health = health
 
     def rate(self, table, field):
@@ -99,12 +102,18 @@ class Sample:
     def process(self):
         if not self.health:
             return None
-        refusals, last = 0, None
-        for _, _, _, rej in self.health:
+        start, end = instant(self.start), instant(self.end)
+        inside = [h for h in self.health if start <= instant(h[0]) <= end]
+        if not inside:
+            return {"lines": 0, "restarts": None, "rss_first_mib": None, "rss_max_mib": None, "limiter_refusals": None}
+        # The counter baseline: the last line before the sample, if the same process wrote it.
+        before = [h[3] for h in self.health if instant(h[0]) < start and h[1] == inside[0][1]]
+        refusals, last = 0, before[-1] if before else None
+        for _, _, _, rej in inside:
             refusals += rej - last if last is not None and rej >= last else (rej if last is not None else 0)
             last = rej
-        return {"lines": len(self.health), "restarts": len({h[1] for h in self.health}) - 1,
-                "rss_first_mib": self.health[0][2], "rss_max_mib": max(h[2] for h in self.health),
+        return {"lines": len(inside), "restarts": len({h[1] for h in inside}) - 1,
+                "rss_first_mib": inside[0][2], "rss_max_mib": max(h[2] for h in inside),
                 "limiter_refusals": refusals}
 
 
@@ -193,7 +202,7 @@ def compare(a, b):
                               "completed_share": [sa, sb],
                               "first_token_s": [[s.get("first_token_p50_s"), s.get("first_token_p95_s")] for s in (x, y)],
                               "total_s": [[s.get("total_p50_s"), s.get("total_p95_s")] for s in (x, y)]})
-        for reason in sorted(set(x["refusals"]) | set(y["refusals"]), key=lambda r: -max(x["refusals"][r], y["refusals"][r])):
+        for reason in sorted(set(x["refusals"]) | set(y["refusals"]), key=lambda r: (-max(x["refusals"][r], y["refusals"][r]), r)):
             doc["refusals"].append({"stream": stream, "model": model, "window": window, "refusal": reason,
                                     "count": [x["refusals"][reason], y["refusals"][reason]]})
 
@@ -312,7 +321,7 @@ def markdown(doc, title):
         out += ["| | A | B |", "|---|---|---|"]
         for field, name in (("lines", "Health lines"), ("restarts", "Restarts"), ("rss_first_mib", "RSS at the start, MiB"),
                             ("rss_max_mib", "RSS at most, MiB"), ("limiter_refusals", "Limiter refusals")):
-            out.append(f"| {name} | " + " | ".join("not given" if p is None else str(p[field]) for p in doc["process"]) + " |")
+            out.append(f"| {name} | " + " | ".join("not given" if p is None else num(p[field]) for p in doc["process"]) + " |")
     else:
         out += ["`SKIP`: no health lines were given."]
     return "\n".join(out) + "\n"

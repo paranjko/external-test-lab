@@ -23,7 +23,7 @@ python3 testing/build-compare/compare.py \
   --json compare.json > compare.md
 ```
 
-A is the baseline sample, B the sample under test. `--a-gateway` selects the escrows and the health lines of one gateway when a report holds two.
+A is the baseline sample, B the sample under test. `--a-gateway` selects the escrows and the health lines of one gateway when a report holds two. Each side takes the escrows of its own epochs and the health lines of its own time, so one report and one log serve both sides.
 
 ## Self-test
 

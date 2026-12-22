@@ -36,9 +36,18 @@ def hba(epochs=((534, "2026-12-10T08:00:00Z", "2026-12-10T10:00:00Z"),), served=
     }
 
 
-def escrow(gateway, status="PASS", difference=0):
+def escrow(gateway, status="PASS", difference=0, epoch=534):
     part = {"status": status, "difference": difference}
-    return {"gateway": gateway, "build": "6.1.0", "balance": part, "chain": part, "nonces": part, "refund": part}
+    return {"gateway": gateway, "epoch": epoch, "build": "6.1.0", "balance": part, "chain": part, "nonces": part,
+            "refund": part}
+
+
+def health_log(tmp, *lines):
+    path = os.path.join(tmp, "snapshots.log")
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.writelines(f"2026-12-10T{at}Z health {host} restarts/started/status=0 {started} running "
+                      f"| mem 1GiB / 121.5GiB | rss {rss}MiB{rest}\n" for at, host, started, rss, rest in lines)
+    return path
 
 
 def sample(label="6.0.3", node="node0", limit="100", **kw):
@@ -134,23 +143,63 @@ class Compare(unittest.TestCase):
         self.assertIn("| refund = remainder on chain | FAIL 1, PASS 1; difference 40 | not given |", text)
         self.assertIn("`SKIP`: no Economic Auditor report was given.", compare.markdown(compare.compare(sample(), sample()), "T"))
 
+    def test_refusals_with_the_same_count_keep_one_order(self):
+        doc = hba()
+        doc["client"][0]["refusals"] = {name: 4 for name in ("timeout", "http_502: b", "http_503: a", "http_503: c")}
+        got = [r["refusal"] for r in compare.compare(sample(doc=doc), sample(label="6.1.0"))["refusals"]]
+        self.assertEqual(got, ["http_503: overloaded", "http_502: b", "http_503: a", "http_503: c", "timeout"])
+
+    def test_money_of_the_sample_epochs_only(self):
+        later = ((610, "2026-12-16T15:00:00Z", "2026-12-16T17:00:00Z"),)
+        report = {"escrows": [escrow("gw"), escrow("gw", "FAIL", -40, epoch=610), escrow("gw", epoch=611)]}
+        before = compare.Sample("old", "node0", "100", hba(), report, "gw")
+        after = compare.Sample("new", "node0", "100", hba(epochs=later), report, "gw")
+        doc = compare.compare(before, after)
+        self.assertEqual([m["escrows"] for m in doc["money"]], [1, 1])
+        self.assertEqual(doc["money"][0]["checks"]["refund"], {"statuses": {"PASS": 1}, "difference": 0})
+        self.assertEqual(doc["money"][1]["checks"]["refund"], {"statuses": {"FAIL": 1}, "difference": 40})
+
     def test_health_lines(self):
+        old, new = "2026-12-04T08:40:50Z", "2026-12-10T09:00:00Z"
         with tempfile.TemporaryDirectory() as tmp:
-            path = os.path.join(tmp, "snapshots.log")
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write("2026-12-10T07:40:13Z snapshot gdc-node0 e533\n"
-                         "2026-12-10T07:40:13Z health gdc-node0 restarts/started/status=0 2026-12-04T08:40:50Z running "
-                         "| mem 1.01GiB / 121.5GiB | rss 1070MiB | rejections model=a,reason=queue_depth 100; model=b,reason=x 5\n"
-                         "2026-12-10T07:55:13Z health gdc-node0 restarts/started/status=0 2026-12-04T08:40:50Z running "
-                         "| mem 1.2GiB / 121.5GiB | rss 1300MiB | rejections model=a,reason=queue_depth 160 | image x y\n"
-                         "2026-12-10T08:10:13Z health gdc-node0 restarts/started/status=1 2026-12-10T08:00:00Z running "
-                         "| mem 0.4GiB / 121.5GiB | rss 400MiB | rejections model=a,reason=queue_depth 20\n"
-                         "2026-12-10T08:10:13Z health gdc-node2 restarts/started/status=0 2026-12-09T06:35:33Z running "
-                         "| mem 1.1GiB / 62.68GiB | rss 797MiB\n")
+            path = health_log(
+                tmp, ("07:55:13", "gdc-node0", old, 1070, " | rejections model=a,reason=queue_depth 100; model=b,reason=x 5"),
+                ("08:10:13", "gdc-node0", old, 1300, " | rejections model=a,reason=queue_depth 160 | image x y"),
+                ("09:10:13", "gdc-node0", new, 400, " | rejections model=a,reason=queue_depth 20"),
+                ("09:10:13", "gdc-node2", "2026-12-09T06:35:33Z", 797, ""))
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write("2026-12-10T09:10:13Z snapshot gdc-node0 e534\n")
             a = compare.Sample("6.0.3", "node0", "100", hba(), health=compare.read_health(path, "gdc-node0"))
-            self.assertEqual(a.process(), {"lines": 3, "restarts": 1, "rss_first_mib": 1070, "rss_max_mib": 1300,
+            self.assertEqual(a.process(), {"lines": 2, "restarts": 1, "rss_first_mib": 1300, "rss_max_mib": 1300,
                                            "limiter_refusals": 75})
             self.assertEqual(len(compare.read_health(path, "gdc-node2")), 1)
+
+    def test_health_lines_of_the_sample_time_only(self):
+        old, new = "2026-12-04T08:40:50Z", "2026-12-10T12:30:00Z"
+        later = ((536, "2026-12-10T13:00:00Z", "2026-12-10T15:00:00Z"),)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = health_log(
+                tmp, ("08:10:00", "gw", old, 900, " | rejections r 10"), ("09:50:00", "gw", old, 2500, " | rejections r 400"),
+                ("12:40:00", "gw", new, 300, " | rejections r 7"), ("13:10:00", "gw", new, 350, " | rejections r 9"),
+                ("14:50:00", "gw", new, 500, " | rejections r 30"))
+            lines = compare.read_health(path, "gw")
+            before = compare.Sample("old", "node0", "100", hba(), health=lines)
+            after = compare.Sample("new", "node0", "100", hba(epochs=later), health=lines)
+            self.assertEqual(before.process(), {"lines": 2, "restarts": 0, "rss_first_mib": 900, "rss_max_mib": 2500,
+                                                "limiter_refusals": 390})
+            self.assertEqual(after.process(), {"lines": 2, "restarts": 0, "rss_first_mib": 350, "rss_max_mib": 500,
+                                               "limiter_refusals": 23})
+            none = compare.Sample("x", "node0", "100", hba(epochs=((540, "2026-12-11T00:00:00Z", "2026-12-11T02:00:00Z"),)),
+                                  health=lines)
+            self.assertEqual(none.process()["lines"], 0)
+            self.assertIn("| Restarts | 0 | — |", compare.markdown(compare.compare(before, none), "T"))
+
+    def test_a_health_line_without_a_rejection_counter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = health_log(tmp, ("08:10:00", "gw", "2026-12-04T08:40:50Z", 900, " | rejections none | image x y"),
+                              ("08:25:00", "gw", "2026-12-04T08:40:50Z", 950, " | rejections r 3 | image x y"))
+            a = compare.Sample("6.0.3", "node0", "100", hba(), health=compare.read_health(path, "gw"))
+            self.assertEqual((a.process()["lines"], a.process()["limiter_refusals"]), (2, 3))
 
     def test_an_analyzer_output_without_epochs_is_refused(self):
         old = hba()
