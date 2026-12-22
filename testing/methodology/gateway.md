@@ -21,7 +21,7 @@ A build that fixes a defect found by the Lab always runs the check of that defec
 
 | # | Step | Epochs | Tool |
 |---|---|---|---|
-| 1 | What changed | before the install | not needed |
+| 1 | What changed | before the install | [build intake](../build-intake) |
 | 2 | Install and smoke | epoch 1 | the install instructions that come with the build; the `smoke` group of the [regression pack](../gateway-regression) |
 | 3 | Checks of the changes | epoch 1 | made for the change |
 | 4 | Regression | epoch 1; the PoC start check in epoch 2 | the [regression pack](../gateway-regression), also run in CI; the accounting by [defect-hunting.md](defect-hunting.md), step 5 |
