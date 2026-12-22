@@ -32,7 +32,7 @@ The search for defects that the client view of a build hides, on DevNet. The gat
 | 3 | Load and attacks | by occasion | [load.py](../baseline/load.py), the [regression pack](../gateway-regression); the [dishonest host](../dishonest-host) proxy |
 | 4 | Host outcomes | after each epoch | [Host Behavior Analyzer](../host-behavior-analyzer) |
 | 5 | Money | after the epoch settles | [Economic Auditor](../economic-auditor) |
-| 6 | Comparison | after the run | by hand: the tables of steps 4 and 5 of both samples side by side; one report by [#403](https://github.com/paranjko/external-test-lab/issues/403) |
+| 6 | Comparison | after the run | [build comparison](../build-compare) |
 | 7 | Report | not applicable | a comment in the issue of the check, by the fields of each step |
 
 ### 1. Run record
@@ -147,7 +147,7 @@ An escrow that worked in an epoch can settle later. Escrows seen only in the gat
 - Expected: no threshold; the difference with numbers.
 - Done when: the comparison table and the conditions of both samples are recorded.
 
-Pairs: a build and its baseline build in the same minutes; the stand before and after an update. Everything from steps 4 and 5 is compared, plus memory, CPU and restarts. Where the conditions differ (node, admission limit, hosts of a model in a window, ML node version), the report names the difference and does not put it on the build.
+Pairs: a build and its baseline build in the same minutes; the stand before and after an update. Everything from steps 4 and 5 is compared, plus memory and restarts; CPU by hand. Where the conditions differ (node, admission limit, hosts of a model in a window, ML node version), the report names the difference and does not put it on the build.
 
 ### 7. Report
 

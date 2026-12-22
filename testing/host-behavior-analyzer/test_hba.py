@@ -292,8 +292,10 @@ class CliTest(Fixture):
             self.assertIn(header, text)
         with open(js) as fh:
             doc = json.load(fh)
-        self.assertEqual(sorted(doc), ["client", "hosts", "hosts_per_epoch", "log", "quarantine", "requests",
-                                       "skipped_snapshots"])
+        self.assertEqual(sorted(doc), ["client", "epochs", "hosts", "hosts_per_epoch", "log", "quarantine",
+                                       "requests", "skipped_snapshots"])
+        self.assertEqual(doc["epochs"][-1][2], TO)
+        self.assertEqual([e[0] for e in doc["epochs"]], sorted(e[0] for e in doc["epochs"]))
         self.assertEqual({r["epoch"] for r in doc["hosts"]}, {"all"})
 
 
