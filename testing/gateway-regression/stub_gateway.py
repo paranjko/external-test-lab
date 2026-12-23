@@ -13,7 +13,7 @@ FAULTS = ("wrong_key_ok", "bad_json_500", "no_cache", "stall_poisons", "stall_wa
           "path_bypass", "drop_breaks", "poc_no_capacity", "empty_answers", "chat_down", "slow_cut", "slow_breaks",
           "reasoning_only", "chain_flaky",
           "poc_refuses_second_model", "poc_aborts", "poc_breaks", "preserve_first_only", "poc_under_way", "poc_tail",
-          "snapshot_flaky")
+          "snapshot_flaky", "stream_waits")
 BLOCK_S, EPOCH, POC_IN = 0.2, 100, 20
 PHASE = {"poc_stage_duration": "60", "poc_exchange_duration": "60", "poc_validation_delay": "5",
          "poc_validation_duration": "40", "set_new_validators_delay": "20"}
@@ -262,6 +262,8 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
             with s.lock:
                 s.cache[body] = data
             return self.send(200, data)
+        if "stream_waits" in s.faults:
+            time.sleep(3)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Connection", "close")

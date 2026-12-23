@@ -482,13 +482,12 @@ class Pack:
                      f"dropped after the first content; the next request: {brief(a)[:80]}; "
                      "the cancel in the gateway log is not seen by a client")
 
-    def open_stream(self, rid, body, rcvbuf=0):
-        """A chat stream on a socket of its own, read the way the caller wants."""
-        sock = connect(self.url, 120, rcvbuf)
+    def open_stream(self, sock, rid, body):
+        """A chat stream on the caller's socket, read the way the caller wants."""
         sock.sendall(b"".join(self.raw_request(rid, body)))
         resp = http.client.HTTPResponse(sock, method="POST")
         resp.begin()
-        return sock, resp
+        return resp
 
     def long_stream(self, model, rid, max_tokens):
         return chat_body(model, f"Count from 1 to 2000, one number per line. [{rid}]", stream=True, max_tokens=max_tokens)
@@ -500,7 +499,8 @@ class Pack:
             body = self.long_stream(model, rid, o.slow_tokens)
             sock, got, status, content, error, t0 = None, b"", 0, False, "", time.time()
             try:
-                sock, resp = self.open_stream(rid, body, rcvbuf=4096)
+                sock = connect(self.url, 120, rcvbuf=4096)
+                resp = self.open_stream(sock, rid, body)
                 status = resp.status
                 if status == 200:
                     got, content = until_content(resp)
@@ -636,15 +636,18 @@ class Pack:
             if t - t0 > o.poc_wait_max:
                 return self.rep.add(group, check, "SKIP", f"block {target} not reached in {o.poc_wait_max:g} s")
 
-    def hold(self, model, rid, live, cut):
-        """Read one long stream until it ends or its socket is shut from outside."""
+    def hold(self, model, rid, live, cut, over):
+        """Read one long stream until it ends or its socket is shut from outside; None when over came before the send."""
         body, t0, got, status, sock = self.long_stream(model, rid, self.opts.drop_tokens), time.time(), b"", 0, None
         try:
-            sock, resp = self.open_stream(rid, body)
+            sock = connect(self.url, 120)
+            with self.lock:
+                if over.is_set():
+                    return None
+                live[rid] = sock
+            resp = self.open_stream(sock, rid, body)
             status = resp.status
             if status == 200:
-                with self.lock:
-                    live[rid] = sock
                 for line in iter(resp.readline, b""):
                     got += line
         except (OSError, http.client.HTTPException, ValueError):
@@ -655,16 +658,17 @@ class Pack:
             if sock:
                 sock.close()
         view = sse(got)
-        end = ("refused" if status not in (0, 200) else "no answer" if not status else
-               "answered" if view["done"] else "dropped" if rid in cut else "cut")
+        end = ("refused" if status not in (0, 200) else "answered" if view["done"] else "dropped" if rid in cut else
+               "cut" if status else "no answer")
         self.note(rid, body, t0, status, end, got)
-        return end, bool(view["text"]), view["finish"]
+        return "waiting" if end == "dropped" and not status else end, bool(view["text"]), view["finish"]
 
     def poc_drop(self):
         o, check = self.opts, "client drops its streams at the PoC start"
         if not self.chain_rpc.netloc or not self.chain_api.netloc:
             return self.rep.add("poc-drop", check, "SKIP", "GATEWAY_CHAIN_RPC or GATEWAY_CHAIN_API is not set")
         models, live, cut, held, sent, start = self.models, {}, set(), [], [], None
+        over = threading.Event()
         try:
             target = self.poc_window("poc-drop", check)
             if target is None:
@@ -678,12 +682,14 @@ class Pack:
                             opened = time.time()
                             for m in models:
                                 if sum(not f.done() for mm, f in held if mm == m) < o.drop_streams:
-                                    held.append((m, pool.submit(self.hold, m, f"{self.run}-pocdrop-{len(held)}", live, cut)))
+                                    held.append((m, pool.submit(self.hold, m, f"{self.run}-pocdrop-{len(held)}", live, cut,
+                                                                over)))
                         time.sleep(min(0.5, o.poc_interval))
                         at = self.height()
                     dropped = time.time()
                 finally:
                     with self.lock:
+                        over.set()
                         cut.update(live)
                         for sock in live.values():
                             shut(sock)
@@ -699,7 +705,7 @@ class Pack:
             return self.rep.add("poc-drop", check, "FAIL", f"cannot read the chain: {e}")
         clock, preserved = time.strftime("%H:%M:%S", time.gmtime(start)), self.preserved_models(target)
         for model in models:
-            streams = [f.result() for m, f in held if m == model]
+            streams = [r for r in (f.result() for m, f in held if m == model) if r]
             ends = collections.Counter(end for end, _, _ in streams)
             content = sum(end == "dropped" and text for end, text, _ in streams)
             aborted = sum(finish == "abort" for _, _, finish in streams)
@@ -709,11 +715,12 @@ class Pack:
             before, after = (" ".join(f"{k}:{c}" for k, c in sorted(collections.Counter(
                 a.status for t, a in got if (t < start) == early).items())) or "none" for early in (True, False))
             detail = (f"block {target} at {clock} UTC; {start - dropped:.1f} s before it, at block {at}: "
-                      f"{ends['dropped']} open streams dropped ({content} with content), {ends['answered']} had ended "
-                      f"({aborted} abort), {sum(ends.values()) - ends['dropped'] - ends['answered']} failed; requests "
+                      f"{ends['dropped']} open streams dropped ({content} with content), {ends['waiting']} waiting, "
+                      f"{ends['answered']} ended ({aborted} abort), "
+                      f"{sum(ends[k] for k in ('refused', 'cut', 'no answer'))} failed; requests "
                       f"before the start {before}, {o.poc_window:g} s after it {after}; no escrow capacity: {refused}")
             if preserved is not None and model not in preserved:
-                verdict, detail = "SKIP", detail + "; the chain kept no node of this model on inference for this PoC"
+                verdict, detail = "SKIP", detail + "; the chain kept no node of this model for this PoC"
             elif not ends["dropped"]:
                 verdict, detail = "SKIP", detail + "; no stream was open at the drop"
             else:

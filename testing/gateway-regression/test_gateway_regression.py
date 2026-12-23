@@ -1,5 +1,5 @@
 """Self-test of the pack against the local stub: no network beyond 127.0.0.1."""
-import argparse, contextlib, io, json, os, re, socket, sys, tempfile, unittest
+import argparse, contextlib, io, json, os, re, socket, sys, tempfile, threading, unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -127,6 +127,23 @@ class Healthy(unittest.TestCase):
         self.assertEqual(set(verdicts(rows, "poc-drop").values()), {"SKIP"}, rows)
         self.assertTrue(all(re.search(r"0 open streams dropped .*\([1-9]\d* abort\)", r["detail"]) for r in rows), rows)
         self.assertEqual([r["finish"] for r in stub.sent if "-pocdrop-" in r["request"]], ["abort"] * 2)
+
+    def test_requests_without_an_answer_yet_are_dropped_too(self):
+        _, rows, _, stub = run(["poc-drop"], faults=["stream_waits"])
+        self.assertEqual(set(verdicts(rows, "poc-drop").values()), {"SKIP"}, rows)
+        self.assertTrue(all("0 open streams dropped (0 with content), 2 waiting, 0 ended" in r["detail"] for r in rows), rows)
+        held = [r for r in stub.sent if "-pocdrop-" in r["request"]]
+        self.assertEqual([(r["status"], r["end"]) for r in held], [(0, "dropped")] * 4)
+        self.assertLess(max(r["seconds"] for r in held), 2.5)
+
+    def test_no_stream_starts_after_the_drop(self):
+        with Stub(CLIENT, ADMIN) as stub:
+            env = {"GATEWAY_URL": stub.url, "GATEWAY_CLIENT_KEY": CLIENT}
+            pack = gr.Pack(env, argparse.Namespace(drop_tokens=16), gr.Report([]))
+            over, live = threading.Event(), {}
+            over.set()
+            self.assertIsNone(pack.hold("m/one", "late", live, set(), over))
+            self.assertEqual((stub.counts["chat"], pack.sent, live), (0, [], {}))
 
     def test_a_200_between_the_drop_and_the_poc_start_is_not_enough(self):
         code, rows, _, _ = run(["poc-drop"], faults=["poc_breaks"], extra=["--drop-lead", "5", "--poc-window", "2"],
