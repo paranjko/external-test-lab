@@ -1,7 +1,7 @@
 [sshd]
 enabled = true
 backend = systemd
-port = {{ host_prep_ssh_port }}
+port = {{ harden_ssh_port }}
 banaction = iptables-multiport
 maxretry = {{ harden_jail.maxretry }}
 findtime = {{ harden_jail.findtime }}
