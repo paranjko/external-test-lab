@@ -1,6 +1,6 @@
 # Drift-check runner
 
-A self-hosted runner on node15 runs `.github/workflows/drift-check.yml` once a day. GitHub drops most scheduled runs, so the workflow is scheduled every hour: the first scheduled run of the day that succeeds checks the hosts, and later ones stop at the gate job. The workflow runs the playbooks of `ops/ansible` in check mode against all hosts. A difference opens an issue, or adds a comment to the one already open. Every run, clean or not, also posts a short line to Telegram. The issue lists hosts and task names only; the full output with diffs stays in `/var/lib/drift` on node15 for 30 days.
+A self-hosted runner on node15 runs `.github/workflows/drift-check.yml` once a day. GitHub drops most scheduled runs, so the workflow is scheduled every hour: the first scheduled run of the day that succeeds checks the hosts, and later ones stop at the gate job. The workflow runs the playbooks of `ops/ansible` in check mode against all hosts. A difference opens an issue, or adds a comment to the one already open. Every run, clean or not, also posts a short line to Telegram. The issue lists hosts and task names only; the full output with diffs stays in `/var/lib/drift` on node15 for 30 days. A difference from `harden.yml` is not listed in the issue: the Telegram message names its log on node15.
 
 | File | Does |
 |---|---|

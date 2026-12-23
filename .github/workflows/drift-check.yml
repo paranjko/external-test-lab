@@ -45,6 +45,7 @@ jobs:
     outputs:
       drift: ${{ steps.check.outputs.drift }}
       issue: ${{ steps.check.outputs.issue }}
+      runner_log: ${{ steps.check.outputs.runner_log }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,6 +78,7 @@ jobs:
           RESULT: ${{ needs.drift.result }}
           DRIFT: ${{ needs.drift.outputs.drift }}
           ISSUE_URL: ${{ needs.drift.outputs.issue }}
+          RUNNER_LOG: ${{ needs.drift.outputs.runner_log }}
           RUN_EVENT: ${{ github.event_name }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 -I ops/runner/notify.py
