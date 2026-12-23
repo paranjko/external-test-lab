@@ -1,5 +1,5 @@
 """Self-test of the pack against the local stub: no network beyond 127.0.0.1."""
-import argparse, contextlib, io, json, os, sys, tempfile, unittest
+import argparse, contextlib, io, json, os, re, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gateway_regression as gr  # noqa: E402
@@ -91,10 +91,28 @@ class Healthy(unittest.TestCase):
         dropped = [r for r in stub.sent if r["end"] == "dropped"]
         self.assertEqual((len(dropped), {r["group"] for r in dropped}), (4, {"poc-drop"}))
 
+    def test_streams_are_dropped_before_the_poc_start_ends_them(self):
+        code, rows, _, stub = run(["poc-drop"], faults=["poc_aborts"], stub_kw=LONG)
+        self.assertEqual((code, set(verdicts(rows, "poc-drop").values())), (0, {"PASS"}), rows)
+        self.assertTrue(all("2 open streams dropped" in r["detail"] and "(0 abort)" in r["detail"]
+                            for r in rows), rows)
+
+    def test_streams_the_poc_start_ended_are_counted(self):
+        _, rows, _, stub = run(["poc-drop"], faults=["poc_aborts"], extra=["--drop-lead", "-2"], stub_kw=LONG)
+        self.assertEqual(set(verdicts(rows, "poc-drop").values()), {"SKIP"}, rows)
+        self.assertTrue(all(re.search(r"0 open streams dropped .*\([1-9]\d* abort\)", r["detail"]) for r in rows), rows)
+        self.assertEqual([r["finish"] for r in stub.sent if "-pocdrop-" in r["request"]][:4], ["abort"] * 4)
+
+    def test_a_200_between_the_drop_and_the_poc_start_is_not_enough(self):
+        code, rows, _, _ = run(["poc-drop"], faults=["poc_breaks"], extra=["--drop-lead", "5", "--poc-window", "2"],
+                               stub_kw=LONG)
+        self.assertEqual((code, set(verdicts(rows, "poc-drop").values())), (1, {"FAIL"}), rows)
+        self.assertTrue(all("requests before the start 200:" in r["detail"] for r in rows), rows)
+
     def test_poc_drop_skips_without_an_open_stream_or_the_chain(self):
         code, rows, _, _ = run(["poc-drop"], extra=["--drop-streams", "0"])
         self.assertEqual(set(verdicts(rows, "poc-drop").values()), {"SKIP"})
-        self.assertTrue(all("no stream was open at the start" in r["detail"] for r in rows), rows)
+        self.assertTrue(all("no stream was open at the drop" in r["detail"] for r in rows), rows)
         _, rows, _, _ = run(["poc-drop"], extra_env={"GATEWAY_CHAIN_RPC": "", "GATEWAY_CHAIN_API": ""})
         self.assertEqual(verdicts(rows, "poc-drop"), {"client drops its streams at the PoC start": "SKIP"})
 

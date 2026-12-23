@@ -12,7 +12,8 @@ import cases
 FAULTS = ("wrong_key_ok", "bad_json_500", "no_cache", "stall_poisons", "stall_waits", "admin_open",
           "path_bypass", "drop_breaks", "poc_no_capacity", "empty_answers", "chat_down", "slow_cut", "slow_breaks",
           "reasoning_only", "chain_flaky",
-          "poc_refuses_second_model", "preserve_first_only", "poc_under_way", "poc_tail", "snapshot_flaky")
+          "poc_refuses_second_model", "poc_aborts", "poc_breaks", "preserve_first_only", "poc_under_way", "poc_tail",
+          "snapshot_flaky")
 BLOCK_S, EPOCH, POC_IN = 0.2, 100, 20
 PHASE = {"poc_stage_duration": "60", "poc_exchange_duration": "60", "poc_validation_delay": "5",
          "poc_validation_duration": "40", "set_new_validators_delay": "20"}
@@ -225,6 +226,8 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
             return
         if "poc_no_capacity" in s.faults and abs(time.time() - s.poc_time()) < 1:
             return self.error(503, "no escrow capacity: all escrows are parked")
+        if "poc_breaks" in s.faults and time.time() >= s.poc_time():
+            return self.error(502, "context canceled")
         if len(body) > MAX_BODY:
             return self.error(413, "request body too large")
         try:
@@ -273,6 +276,9 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
         try:
             for chunk in out:
                 began = time.time()
+                if "poc_aborts" in s.faults and created < s.poc_time() <= began:
+                    self.wfile.write(event({}, "abort") + b"data: [DONE]\n\n")
+                    return
                 self.wfile.write(chunk)
                 self.wfile.flush()
                 slow = slow or time.time() - began > s.slow_limit

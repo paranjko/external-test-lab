@@ -216,7 +216,7 @@ class Pack:
         with self.lock:
             self.sent.append({"group": self.group, "request": rid, "model": model, "stream": stream,
                               "sent": stamp(t0), "seconds": round(time.time() - t0, 3), "status": status,
-                              "end": end, "id": view.get("id")})
+                              "end": end, "finish": view.get("finish") or None, "id": view.get("id")})
 
     def chat(self, body, key=None, timeout=120, rid=None):
         rid, t0 = rid or "gwreg-" + uuid.uuid4().hex[:12], time.time()
@@ -635,58 +635,67 @@ class Pack:
         end = ("refused" if status not in (0, 200) else "no answer" if not status else
                "answered" if view["done"] else "dropped" if rid in cut else "cut")
         self.note(rid, body, t0, status, end, got)
-        return end, bool(view["text"])
+        return end, bool(view["text"]), view["finish"]
 
     def poc_drop(self):
         o, check = self.opts, "client drops its streams at the PoC start"
         if not self.chain_rpc.netloc or not self.chain_api.netloc:
             return self.rep.add("poc-drop", check, "SKIP", "GATEWAY_CHAIN_RPC or GATEWAY_CHAIN_API is not set")
-        models, live, cut, held, sent, seen = self.models, {}, set(), [], [], None
+        models, live, cut, held, sent, start = self.models, {}, set(), [], [], None
         try:
             target = self.poc_window("poc-drop", check)
             if target is None:
                 return
-            started = time.time()
+            limit = time.time() + 10 * o.poc_window
             with concurrent.futures.ThreadPoolExecutor(64) as pool:
                 try:
-                    while self.height() < target:
-                        if time.time() - started > 10 * o.poc_window:
-                            return self.rep.add("poc-drop", check, "FAIL", f"the chain did not reach block {target}")
-                        for m in models:
-                            if sum(not f.done() for mm, f in held if mm == m) < o.drop_streams:
-                                held.append((m, pool.submit(self.hold, m, f"{self.run}-pocdrop-{len(held)}", live, cut)))
-                        time.sleep(o.poc_interval)
-                    seen = time.time()
+                    opened, at = 0.0, self.height()
+                    while at < target - o.drop_lead and time.time() < limit:
+                        if time.time() - opened >= o.poc_interval:
+                            opened = time.time()
+                            for m in models:
+                                if sum(not f.done() for mm, f in held if mm == m) < o.drop_streams:
+                                    held.append((m, pool.submit(self.hold, m, f"{self.run}-pocdrop-{len(held)}", live, cut)))
+                        time.sleep(min(0.5, o.poc_interval))
+                        at = self.height()
+                    dropped = time.time()
                 finally:
                     with self.lock:
                         cut.update(live)
                         for sock in live.values():
                             shut(sock)
-                while time.time() - seen < o.poc_window:
+                while start is None or time.time() - start < o.poc_window:
                     tick = time.time()
+                    if start is None and self.height() >= target:
+                        start = tick = time.time()
+                    if start is None and tick > limit:
+                        return self.rep.add("poc-drop", check, "FAIL", f"the chain did not reach block {target}")
                     sent += [(tick, m, pool.submit(self.ok_request, f"after-poc-drop-{len(sent)}", m)) for m in models]
                     time.sleep(max(0.0, o.poc_interval - (time.time() - tick)))
         except ChainError as e:
             return self.rep.add("poc-drop", check, "FAIL", f"cannot read the chain: {e}")
-        at, preserved = time.strftime("%H:%M:%S", time.gmtime(seen)), self.preserved_models(target)
+        clock, preserved = time.strftime("%H:%M:%S", time.gmtime(start)), self.preserved_models(target)
         for model in models:
-            ends = collections.Counter(f.result()[0] for m, f in held if m == model)
-            content = sum(f.result() == ("dropped", True) for m, f in held if m == model)
-            got = [f.result() for t, m, f in sent if m == model]
-            later = [f.result() for t, m, f in sent if m == model and t - seen >= o.drop_wait]
-            refused = sum(b"no escrow capacity" in a.body.lower() for a in got)
-            statuses = " ".join(f"{k}:{c}" for k, c in sorted(collections.Counter(a.status for a in got).items()))
-            detail = (f"block {target} at {at} UTC: {ends['dropped']} open streams dropped ({content} with content), "
-                      f"{ends['answered']} ended before it, {sum(ends.values()) - ends['dropped'] - ends['answered']} "
-                      f"did not start or broke; {o.poc_window:g} s after it: {statuses or 'none'}; "
-                      f"no escrow capacity: {refused}")
+            streams = [f.result() for m, f in held if m == model]
+            ends = collections.Counter(end for end, _, _ in streams)
+            content = sum(end == "dropped" and text for end, text, _ in streams)
+            aborted = sum(finish == "abort" for _, _, finish in streams)
+            got = [(t, f.result()) for t, m, f in sent if m == model]
+            later = [a for t, a in got if t >= start and t - dropped >= o.drop_wait]
+            refused = sum(b"no escrow capacity" in a.body.lower() for _, a in got)
+            before, after = (" ".join(f"{k}:{c}" for k, c in sorted(collections.Counter(
+                a.status for t, a in got if (t < start) == early).items())) or "none" for early in (True, False))
+            detail = (f"block {target} at {clock} UTC; {start - dropped:.1f} s before it, at block {at}: "
+                      f"{ends['dropped']} open streams dropped ({content} with content), {ends['answered']} had ended "
+                      f"({aborted} abort), {sum(ends.values()) - ends['dropped'] - ends['answered']} failed; requests "
+                      f"before the start {before}, {o.poc_window:g} s after it {after}; no escrow capacity: {refused}")
             if preserved is not None and model not in preserved:
                 verdict, detail = "SKIP", detail + "; the chain kept no node of this model on inference for this PoC"
             elif not ends["dropped"]:
-                verdict, detail = "SKIP", detail + "; no stream was open at the start"
+                verdict, detail = "SKIP", detail + "; no stream was open at the drop"
             else:
                 verdict = "PASS" if any(a.status == 200 for a in later) and not refused else "FAIL"
-                detail += "" if verdict == "PASS" else f"; no 200 from {o.drop_wait:g} s after the drop on"
+                detail += "" if verdict == "PASS" else "; no 200 after the start" if not refused else ""
             self.rep.add("poc-drop", f"{model}: {check}", verdict, detail)
 
     def poc_start(self):
@@ -832,7 +841,8 @@ def main(argv=None, env=None):
     ap.add_argument("--slow-pause", type=float, default=30, help="seconds the slow reader does not read")
     ap.add_argument("--slow-tokens", type=int, default=2048, help="max_tokens of the slow reader's stream")
     ap.add_argument("--drop-streams", type=int, default=4, help="streams per model kept open before the PoC start")
-    ap.add_argument("--drop-tokens", type=int, default=2048, help="max_tokens of a stream dropped at the PoC start")
+    ap.add_argument("--drop-tokens", type=int, default=2048, help="max_tokens of a stream held for the drop")
+    ap.add_argument("--drop-lead", type=int, default=1, help="blocks before the PoC start at which the streams are dropped")
     ap.add_argument("--poc-wait-max", type=float, default=10800, help="longest wait for the next PoC start, s")
     ap.add_argument("--chain-poll", type=float, default=3, help="seconds between chain height reads")
     ap.add_argument("--chain-retries", type=int, default=10, help="failed chain reads in a row before FAIL")
