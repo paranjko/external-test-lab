@@ -99,6 +99,7 @@ echo "headers {\"Authorization\":[\"Basic c2VjcmV0LW11c3Qtbm90LWxlYWs=\"]}"
 echo "api_key_id=17 escrow 42 served"
 echo "tx 5F2B1C3D4E5F60718293A4B5C6D7E8F9001122334455667788990AABBCCDDEEFF committed"
 echo "failed to dial peer: context deadline exceeded after 3 tries"
+printf "long-line "; head -c 300000 /dev/zero | tr "\\0" x; echo
 echo "end-of-test-lines"
 sleep 600'
 docker run -d --name "$tag-secrets" -p 127.0.0.1::8080 -p 127.0.0.1::8081 alpine:3.22 sh -c "$script" >/dev/null
@@ -117,12 +118,15 @@ jq -e --arg c "$tag-secrets" '[.data.result[].stream] | all(.host == "gdc-test" 
 pass "labels host, container, service only"
 
 lines="$(jq -r '.data.result[].values[][1]' <<<"$out")"
-[[ "$(grep -c . <<<"$lines")" == 11 ]] || fail "expected 11 lines once each, got $(grep -c . <<<"$lines"): a container with two ports must be read once"
+[[ "$(grep -c . <<<"$lines")" == 12 ]] || fail "expected 12 lines once each, got $(grep -c . <<<"$lines"): a container with two ports must be read once"
 pass "every line arrives once"
 for s in "${secrets[@]}"; do ! grep -qF "$s" <<<"$lines" || fail "secret reached the store: ${s:0:12}..."; done
 pass "secrets masked: ${#secrets[@]}"
 for k in "${kept[@]}"; do grep -qxF "$k" <<<"$lines" || fail "ordinary line changed: $k"; done
 pass "ordinary lines kept: ${#kept[@]}"
+long="$(awk '/^long-line /{print length($0)}' <<<"$lines")"
+[[ "$long" == 262144 ]] || fail "a 300 KB line must arrive cut to 256 KB, got ${long:-nothing}"
+pass "a line over 256 KB is cut, not lost"
 
 sleep 5
 [[ "$(query "{container=\"$tag-excluded\"}" | jq '.data.result | length')" == 0 ]] || fail "excluded container reached the store"

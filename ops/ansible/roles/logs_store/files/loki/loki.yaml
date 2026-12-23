@@ -38,6 +38,8 @@ limits_config:
   per_stream_rate_limit: 4MB
   per_stream_rate_limit_burst: 16MB
   max_global_streams_per_user: 2000
+  # A line over 256 KB is cut, not refused.
+  max_line_size_truncate: true
   # Stream labels stay host, container and service.
   discover_service_name: []
   discover_log_levels: false
