@@ -199,6 +199,37 @@ class Case(unittest.TestCase):
         self.assertEqual(rows[1]["requests"], "2")
         self.assertEqual(self.poll(1331), 0)
 
+    def test_an_old_epoch_the_chain_no_longer_gives_does_not_stop_the_newer(self):
+        windows = ew.Chain.windows
+
+        def broken(chain, epoch):
+            if epoch == 11:
+                raise TypeError("'NoneType' object is not subscriptable")
+            return windows(chain, epoch)
+
+        for name, fail, patch in (("windows", "confirmation_poc_events/11", windows),
+                                  ("start", "epoch_group_data/11", windows), ("answer of another shape", None, broken)):
+            with self.subTest(name), mock.patch.object(ew.Chain, "windows", patch):
+                self.out = os.path.join(self.dir, name)
+                Stand.epoch, Stand.fail = 11, None
+                self.assertEqual(self.poll(1130), 0)
+                Stand.epoch, Stand.fail = 13, fail
+                self.assertEqual(self.poll(1330), 1)
+                rows = self.table()
+                self.assertEqual([(r["epoch"], r["log_lines"], r["money"][:4]) for r in rows],
+                                 [("10", "3", "PASS"), ("11", "", "no e"), ("12", "3", "no e")])
+                self.assertTrue(rows[1]["problems"].startswith("chain: "), rows[1])
+                self.assertEqual((rows[1]["start_utc"], rows[2]["problems"]), ("", ""))
+                self.assertEqual(self.poll(1331), 0)
+
+    def test_the_newest_epoch_is_retried_when_the_chain_fails(self):
+        Stand.fail = "confirmation_poc_events/10"
+        self.assertEqual(self.poll(1130), 1)
+        self.assertEqual(self.table(), [])
+        Stand.epoch, Stand.fail = 12, None
+        self.assertEqual(self.poll(1230), 0)
+        self.assertEqual([(r["epoch"], r["problems"]) for r in self.table()], [("10", ""), ("11", "")])
+
     def test_one_gateway_down_keeps_the_report_of_the_other(self):
         two = ("gdc-node0=gateway-v6", "gdc-node2=gateway-v61")
         self.assertEqual(self.poll(1130, gateways=two), 1)

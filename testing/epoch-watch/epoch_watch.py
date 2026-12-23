@@ -129,6 +129,15 @@ class Watch:
         with open(self.table, newline="") as f:
             return max((int(r["epoch"]) for r in csv.DictReader(f, delimiter="\t")), default=None)
 
+    def span(self, epoch, folder):
+        """Start and end of the epoch; its windows go to windows.tsv."""
+        begin, end = (seconds(self.chain.time_of(self.chain.start(e))) for e in (epoch, epoch + 1))
+        windows = self.chain.windows(epoch)
+        with open(os.path.join(folder, "windows.tsv"), "w") as f:
+            f.write("window\tstart_utc\tend_utc\n")
+            f.writelines("\t".join(w) + "\n" for w in windows)
+        return begin, end
+
     def snapshot(self, host, epoch, current, stamp):
         """The ledger as it is now, and the events and participants of the epoch."""
         with gzip.open(os.path.join(self.ledger, f"{host}-accounting-e{current}-{stamp}.sql.gz.part"), "wb") as f:
@@ -202,24 +211,24 @@ class Watch:
         """Every part of one epoch. A part that failed is retried at the next poll, unless a newer epoch waits."""
         problems = collections.defaultdict(list)
         facts = collections.defaultdict(dict)
-        begin, end = (seconds(self.chain.time_of(self.chain.start(e))) for e in (epoch, epoch + 1))
         folder = os.path.join(self.out, "epochs", f"e{epoch}")
         os.makedirs(folder, exist_ok=True)
-        with open(os.path.join(folder, "windows.tsv"), "w") as f:
-            f.write("window\tstart_utc\tend_utc\n")
-            f.writelines("\t".join(w) + "\n" for w in self.chain.windows(epoch))
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%m%d-%H%M")
 
         def part(host, name, call):
             try:
                 return call()
-            except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as err:
-                problems[host].append(f"{name}: {err}")
+            except Exception as err:  # whatever it is, the other parts and newer epochs go on
+                text = str(err) if isinstance(err, (OSError, ValueError)) else f"{type(err).__name__}: {err}"
+                problems[host].append(f"{name}: {text}")
                 return None
 
+        span = part("all", "chain", lambda: self.span(epoch, folder))
         for host in self.gateways:
             part(host, "snapshot", lambda: self.snapshot(host, epoch, current, stamp))
-            facts[host].update(part(host, "hosts", lambda: self.hosts(host, epoch, folder, begin, end)) or {})
+            if span:
+                facts[host].update(start_utc=iso(span[0]), end_utc=iso(span[1]))
+                facts[host].update(part(host, "hosts", lambda: self.hosts(host, epoch, folder, *span)) or {})
         money, problem = part("all", "money", lambda: self.money(epoch, folder)) or ({}, None)
         if problem:
             problems["all"].append(f"money: {problem}")
@@ -234,8 +243,7 @@ class Watch:
                 if new:
                     w.writeheader()
                 for host in self.gateways:
-                    w.writerow(dict(facts[host], epoch=epoch, start_utc=iso(begin), end_utc=iso(end),
-                                    made_utc=iso(time.time()), gateway=host,
+                    w.writerow(dict(facts[host], epoch=epoch, made_utc=iso(time.time()), gateway=host,
                                     money=money.get(host, "no escrows"),
                                     problems="; ".join(problems["all"] + problems[host])))
             self.log(f"epoch {epoch} reported" + ("" if ok else ", incomplete"))
