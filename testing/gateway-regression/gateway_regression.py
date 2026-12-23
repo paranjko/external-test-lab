@@ -61,15 +61,25 @@ def tls():
     return ctx
 
 
+def small_buffer(addr, timeout, rcvbuf):
+    """socket.create_connection with a receive buffer, which has to be set before the connect."""
+    error = OSError(f"no address for {addr[0]}")
+    for family, kind, proto, _, to in socket.getaddrinfo(*addr, type=socket.SOCK_STREAM):
+        sock = socket.socket(family, kind, proto)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
+            sock.settimeout(timeout)
+            sock.connect(to)
+            return sock
+        except OSError as e:
+            sock.close()
+            error = e
+    raise error
+
+
 def connect(url, timeout, rcvbuf=0):
     addr = (url.hostname, url.port or (443 if url.scheme == "https" else 80))
-    if rcvbuf:
-        sock = socket.socket(socket.getaddrinfo(*addr, type=socket.SOCK_STREAM)[0][0], socket.SOCK_STREAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
-        sock.settimeout(timeout)
-        sock.connect(addr)
-    else:
-        sock = socket.create_connection(addr, timeout)
+    sock = small_buffer(addr, timeout, rcvbuf) if rcvbuf else socket.create_connection(addr, timeout)
     if url.scheme == "https":
         sock = tls().wrap_socket(sock, server_hostname=url.hostname)
     return sock

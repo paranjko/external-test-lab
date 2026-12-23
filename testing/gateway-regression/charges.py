@@ -87,10 +87,11 @@ def spans(sent):
 
 def charges(requests, nonces, costs, sent=None, key=None, since=None, until=None):
     by_nonce = {n: rid for rid, ns in nonces.items() for n in ns}
-    group_of, pack_of = {}, {}
+    group_of, pack_of, missing = {}, {}, 0
     for r in sent or []:
         m = ANSWER_ID.match(r.get("id") or "")
         rid = by_nonce.get((m[1], int(m[2]))) if m else None
+        missing += bool(m) and rid not in requests
         if rid:
             group_of[rid], pack_of[rid] = r["group"], r
     if sent:
@@ -121,9 +122,7 @@ def charges(requests, nonces, costs, sent=None, key=None, since=None, until=None
     table = [{"group": g, "outcome": o, **{k: c[k] for k in
               ("requests", "nonces", "in_ledger", "reserved", "charged", "output")}} for (g, o), c in rows.items()]
     return {"key_id": key, "from": since.isoformat() if since else None, "to": until.isoformat() if until else None,
-            "outcomes": table, "streams": streams,
-            "not_in_log": sum(1 for r in sent or [] if r.get("id") and ANSWER_ID.match(r["id"])
-                              and by_nonce.get((ANSWER_ID.match(r["id"])[1], int(ANSWER_ID.match(r["id"])[2]))) is None)}
+            "outcomes": table, "streams": streams, "not_in_log": missing}
 
 
 def markdown(doc):
@@ -145,7 +144,7 @@ def markdown(doc):
                 f"{s['in_ledger']} | {s['reserved']} | {s['charged']} | {s['output']} | {s['ledger'] or '-'} |"
                 for s in doc["streams"]]
     if doc["not_in_log"]:
-        out += ["", f"{doc['not_in_log']} answered requests of the run are not in the log."]
+        out += ["", f"{doc['not_in_log']} requests of the run have an answer id but no outcome in the log: they are not in the tables."]
     return "\n".join(out) + "\n"
 
 

@@ -1,5 +1,6 @@
 """Self-test of the pack against the local stub: no network beyond 127.0.0.1."""
-import argparse, contextlib, io, json, os, re, sys, tempfile, unittest
+import argparse, contextlib, io, json, os, re, socket, sys, tempfile, unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gateway_regression as gr  # noqa: E402
@@ -121,10 +122,11 @@ class Healthy(unittest.TestCase):
                             for r in rows), rows)
 
     def test_streams_the_poc_start_ended_are_counted(self):
-        _, rows, _, stub = run(["poc-drop"], faults=["poc_aborts"], extra=["--drop-lead", "-2"], stub_kw=LONG)
+        _, rows, _, stub = run(["poc-drop"], faults=["poc_aborts"], extra=["--drop-lead", "-2", "--poc-interval", "3"],
+                               stub_kw=LONG)
         self.assertEqual(set(verdicts(rows, "poc-drop").values()), {"SKIP"}, rows)
         self.assertTrue(all(re.search(r"0 open streams dropped .*\([1-9]\d* abort\)", r["detail"]) for r in rows), rows)
-        self.assertEqual([r["finish"] for r in stub.sent if "-pocdrop-" in r["request"]][:4], ["abort"] * 4)
+        self.assertEqual([r["finish"] for r in stub.sent if "-pocdrop-" in r["request"]], ["abort"] * 2)
 
     def test_a_200_between_the_drop_and_the_poc_start_is_not_enough(self):
         code, rows, _, _ = run(["poc-drop"], faults=["poc_breaks"], extra=["--drop-lead", "5", "--poc-window", "2"],
@@ -251,6 +253,18 @@ class Addresses(unittest.TestCase):
             rows = self.check({**env, "GATEWAY_CLIENT_KEY": CLIENT, "GATEWAY_ADMIN_KEY": ADMIN})
             self.assertEqual([(r["group"], r["verdict"]) for r in rows], [("setup", "FAIL")], env)
             self.assertIn("nothing was sent", rows[0]["detail"])
+
+    def test_small_buffer_tries_every_address(self):
+        with socket.create_server(("127.0.0.1", 0)) as closed:
+            refused = closed.getsockname()
+        with socket.create_server(("127.0.0.1", 0)) as live:
+            found = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", to) for to in (refused, live.getsockname())]
+            url = gr.urllib.parse.urlsplit("http://gateway.test:1")
+            with mock.patch.object(gr.socket, "getaddrinfo", return_value=found):
+                with gr.connect(url, 5, rcvbuf=4096) as sock:
+                    self.assertEqual(sock.getpeername(), live.getsockname())
+            with mock.patch.object(gr.socket, "getaddrinfo", return_value=found[:1]):
+                self.assertRaises(ConnectionRefusedError, gr.connect, url, 5, 4096)
 
     def test_model_names_are_masked(self):
         with Stub(CLIENT, ADMIN, models=[f"leak-{CLIENT}"]) as stub, tempfile.TemporaryDirectory() as tmp:

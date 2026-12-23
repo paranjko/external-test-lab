@@ -55,16 +55,16 @@ RUN = [sent("stream-drop", 2, "dropped", "devshard-100-6", "run-drop"), sent("st
        sent("poc-drop", 30, "dropped", "devshard-100-11", "run-pocdrop-0")]
 
 
-def report(run=RUN, dumps=(DUMP,), **kw):
+def report(run=RUN, dumps=(DUMP,), log=LOG, **kw):
     with tempfile.TemporaryDirectory() as tmp:
-        log, paths = os.path.join(tmp, "gateway.log.gz"), []
-        with gzip.open(log, "wt") as f:
-            f.write(LOG)
+        path, paths = os.path.join(tmp, "gateway.log.gz"), []
+        with gzip.open(path, "wt") as f:
+            f.write(log)
         for i, text in enumerate(dumps):
             paths.append(os.path.join(tmp, f"dump{i}.sql"))
             with open(paths[-1], "w") as f:
                 f.write(text)
-        requests, nonces = charges.read_log([log])
+        requests, nonces = charges.read_log([path])
         return charges.charges(requests, nonces, charges.read_dumps(paths), run, **kw)
 
 
@@ -120,6 +120,14 @@ class Charges(unittest.TestCase):
         self.assertEqual(got[("stream-drop", "failed_mid_stream: context canceled")]["charged"], 333)
         self.assertEqual(got[("stream-drop", "served")]["charged"], 650)
         self.assertEqual(got[("slow-reader", "served")]["charged"], 480)
+
+    def test_a_request_without_an_outcome_in_the_log_is_counted_as_missing(self):
+        cut = line(8, "nonce committed", "g10", escrow="100", nonce=12)
+        doc = report(RUN + [sent("smoke", 8, "answered", "devshard-100-12"), sent("smoke", 9, "answered", "devshard-7-7")],
+                     log=LOG + cut)
+        self.assertEqual(doc["not_in_log"], 2)
+        self.assertIn("2 requests of the run have an answer id but no outcome in the log", charges.markdown(doc))
+        self.assertEqual(report()["not_in_log"], 0)
 
     def test_a_run_that_is_not_in_the_log_is_an_error(self):
         with self.assertRaises(SystemExit):
