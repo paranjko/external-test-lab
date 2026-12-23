@@ -75,7 +75,7 @@ def read_dumps(paths):
 
 
 def spans(sent):
-    """Time each group of the run took, for the requests that got no answer id."""
+    """Time each group of the run took, for the requests that got no answer id; the next group may start within it."""
     out = {}
     for r in sent:
         a = instant(r["sent"])
@@ -104,7 +104,8 @@ def charges(requests, nonces, costs, sent=None, key=None, since=None, until=None
         at = instant(req["time"])
         if req["key"] != key or (rid not in group_of and ((since and at < since) or (until and at > until))):
             continue
-        group = group_of.get(rid) or next((g for g, (a, b) in (groups.items() if sent else ()) if a <= at <= b), "-")
+        around = [(a, g) for g, (a, b) in groups.items() if a <= at <= b] if sent else []
+        group = group_of.get(rid) or (max(around)[1] if around else "-")
         took = sorted(nonces.get(rid, ()))
         found = [costs[n] for n in took if n in costs]
         row = rows.setdefault((group, req["outcome"]), collections.Counter())

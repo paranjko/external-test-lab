@@ -56,11 +56,34 @@ class Healthy(unittest.TestCase):
     def test_every_request_is_written_down(self):
         _, _, text, stub = run(["keys", "stream-drop"])
         ends = [(r["group"], r["status"], r["end"]) for r in stub.sent]
-        self.assertEqual(ends, [("keys", 401, "refused"), ("stream-drop", 200, "dropped"),
+        self.assertEqual(ends, [("keys", 401, "refused"), ("keys", 401, "refused"), ("stream-drop", 200, "dropped"),
                                 ("stream-drop", 200, "answered")])
         self.assertTrue(all(r["request"] and r["sent"].endswith("Z") and r["model"] == "m/one" for r in stub.sent))
-        self.assertTrue(stub.sent[1]["id"].startswith("chatcmpl-"))
+        self.assertTrue(stub.sent[2]["id"].startswith("chatcmpl-"))
         self.assertNotIn(CLIENT, text)
+
+    def test_no_group_sends_a_request_that_is_not_written_down(self):
+        for group in ("smoke", "keys", "bad-client", "body-stall", "cache", "stream-drop", "slow-reader", "poc-start",
+                      "poc-drop"):
+            with self.subTest(group):
+                _, _, _, stub = run([group])
+                self.assertEqual(len(stub.sent), stub.counts["chat"])
+                self.assertEqual({r["group"] for r in stub.sent}, {group})
+
+    def test_a_stalled_request_is_written_down_with_its_time(self):
+        _, _, _, stub = run(["body-stall"])
+        stalled = [r for r in stub.sent if r["request"].endswith("-stalled")]
+        self.assertEqual([(r["status"], r["end"]) for r in stalled], [(400, "refused")])
+        self.assertGreater(stalled[0]["seconds"], 0.4)
+        self.assertEqual(sum("-same-" in r["request"] for r in stub.sent), 0)
+        _, _, _, stub = run(["body-stall"], faults=["stall_waits"])
+        same = [r for r in stub.sent if "-same-" in r["request"]]
+        self.assertEqual([(r["status"], r["end"]) for r in same], [(200, "answered")] * 2)
+        self.assertTrue(all(r["id"] for r in same))
+
+    def test_a_stream_that_did_not_start_is_written_down(self):
+        _, _, _, stub = run(["stream-drop"], faults=["chat_down"])
+        self.assertEqual([(r["status"], r["end"]) for r in stub.sent], [(0, "no answer")])
 
     def test_slow_reader_gets_the_rest_of_the_stream(self):
         code, rows, _, stub = run(["slow-reader"], stub_kw=dict(LONG, chunk_delay=0))
@@ -180,7 +203,12 @@ class Comparison(unittest.TestCase):
             if baseline:
                 env.update(GATEWAY_BASELINE_URL=base.url, GATEWAY_BASELINE_CLIENT_KEY=BASELINE)
             with contextlib.redirect_stdout(io.StringIO()) as out:
-                code = gr.main(FAST + ["--group", "hard-prompts"], env)
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = os.path.join(tmp, "requests.jsonl")
+                    code = gr.main(FAST + ["--group", "hard-prompts", "--requests", path], env)
+                    if baseline:
+                        with open(path) as f:
+                            self.sent = [json.loads(line) for line in f]
         return code, out.getvalue()
 
     def test_counts_both_builds_without_a_verdict(self):
@@ -189,6 +217,7 @@ class Comparison(unittest.TestCase):
         self.assertEqual(out.count("INFO hard-prompts"), 2)
         self.assertIn("build: answered 2, empty 0, refused 0; baseline: answered 0, empty 2, refused 0", out)
         self.assertNotIn(BASELINE, out)
+        self.assertEqual([(r["group"], r["end"]) for r in self.sent], [("hard-prompts", "answered")] * 4)
 
     def test_prompt_moves_to_a_served_model(self):
         code, out = self.run_hard(models=("m/one",))

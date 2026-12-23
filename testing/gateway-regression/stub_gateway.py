@@ -179,6 +179,9 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
     def route(self, method):
         s, path = self.stub, self.path.split("?", 1)[0]
         clean = "/" + posixpath.normpath(path).lstrip("/") + ("/" if path.endswith("/") and path != "/" else "")
+        if (method, path) == ("POST", "/v1/chat/completions"):
+            with s.lock:
+                s.counts["chat"] += 1
         body = self.read_body() if method == "POST" else b""
         if body is None:
             with s.lock:

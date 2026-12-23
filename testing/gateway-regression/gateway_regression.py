@@ -157,6 +157,10 @@ def shut(sock):
         sock.shutdown(socket.SHUT_RDWR)
 
 
+def ended(status):
+    return "answered" if status == 200 else "refused" if status else "no answer"
+
+
 def stamp(t):
     return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + f".{int(t % 1 * 1000):03d}Z"
 
@@ -218,12 +222,14 @@ class Pack:
                               "sent": stamp(t0), "seconds": round(time.time() - t0, 3), "status": status,
                               "end": end, "finish": view.get("finish") or None, "id": view.get("id")})
 
-    def chat(self, body, key=None, timeout=120, rid=None):
+    def send(self, key, body, timeout=120, rid=None):
         rid, t0 = rid or "gwreg-" + uuid.uuid4().hex[:12], time.time()
-        a = call(self.url, "POST", CHAT, self.key if key is None else key, body, timeout=timeout, rid=rid)
-        self.note(rid, body, t0, a.status, "answered" if a.status == 200 else "refused" if a.status else "no answer",
-                  a.body if a.status == 200 else b"")
+        a = call(self.url, "POST", CHAT, key, body, timeout=timeout, rid=rid)
+        self.note(rid, body, t0, a.status, ended(a.status), a.body if a.status == 200 else b"")
         return a
+
+    def chat(self, body, key=None, **kw):
+        return self.send(self.key if key is None else key, body, **kw)
 
     def ok_request(self, tag, model=None):
         return self.chat(chat_body(model or self.models[0], f"Reply with the word OK. [{self.run} {tag}]"))
@@ -268,7 +274,7 @@ class Pack:
         body = chat_body(self.models[0], f"Reply with the word OK. [{self.run} keys]")
         a = self.chat(body, key="wrong-" + uuid.uuid4().hex)
         self.rep.add("keys", "wrong key", "PASS" if a.status == 401 else "FAIL", brief(a))
-        a = call(self.url, "POST", CHAT, None, body)
+        a = self.send(None, body)
         self.rep.add("keys", "no key", "PASS" if a.status in (401, 403) else "FAIL", brief(a))
 
     def bad_client(self):
@@ -343,7 +349,8 @@ class Pack:
         o = self.opts
         before = metric_sum(self.metrics(), "devshard_http_requests_total", status="400")
         sock = connect(self.url, 120)
-        head, body = self.raw_request(f"{self.run}-stalled")
+        rid, t0 = f"{self.run}-stalled", time.time()
+        head, body = self.raw_request(rid)
         sock.sendall(head + body[:len(body) // 2])
         sock.settimeout(o.stall)
         try:
@@ -357,10 +364,11 @@ class Pack:
             resp = http.client.HTTPResponse(sock)
             resp.fp = Prefixed(first, sock.makefile("rb"))
             resp.begin()
-            text = resp.read().decode("utf-8", "replace")
-            status, keep = resp.status, not resp.will_close
+            raw = resp.read()
+            status, keep, text = resp.status, not resp.will_close, raw.decode("utf-8", "replace")
         except (OSError, http.client.HTTPException) as e:
-            status, keep, text = 0, False, f"{type(e).__name__}: {e}"
+            status, keep, raw, text = 0, False, b"", f"{type(e).__name__}: {e}"
+        self.note(rid, body, t0, status, ended(status), raw if status == 200 else b"")
         how = "answered while the body stalled" if early else f"no answer in {o.stall:g} s"
         self.rep.add("body-stall", "stalled request refused", "PASS" if status != 200 else "FAIL",
                      f"{status or 'connection closed'}, {how}: {text[:100]}")
@@ -368,15 +376,17 @@ class Pack:
         for i in range(o.same):
             if not keep:
                 break
-            head, body = self.raw_request(f"{self.run}-same-{i}")
+            rid, t0, raw = f"{self.run}-same-{i}", time.time(), b""
+            head, body = self.raw_request(rid)
             try:
                 sock.sendall(head + body)
                 resp = http.client.HTTPResponse(sock)
                 resp.begin()
-                resp.read()
+                raw = resp.read()
                 status, keep = resp.status, not resp.will_close
             except (OSError, http.client.HTTPException):
                 status, keep = 0, False
+            self.note(rid, body, t0, status, ended(status), raw if status == 200 else b"")
             sent += 1
             if status != 200:
                 bad.append(f"same connection {i + 1}: {status}")
@@ -424,18 +434,17 @@ class Pack:
         body = chat_body(self.models[0], f"Count from 1 to 300, one number per line. [{self.run} drop]",
                          stream=True, max_tokens=512)
         conn, sock, t0 = open_conn(self.url, 120), None, time.time()
-        dropped, line = False, b""
+        dropped, line, status, error = False, b"", 0, ""
         try:
             conn.request("POST", self.url.path.rstrip("/") + CHAT, body=body,
                          headers={"Authorization": "Bearer " + self.key, "Content-Type": "application/json",
                                   "X-Request-Id": f"{self.run}-drop"})
             sock = conn.sock
             resp = conn.getresponse()
-            if resp.status != 200:
-                self.rep.add("stream-drop", "client drops mid-stream", "FAIL",
-                             f"the stream did not start: {resp.status} {resp.read(120)!r}")
-                return
-            for _ in range(500):
+            status = resp.status
+            if status != 200:
+                error = f"the stream did not start: {status} {resp.read(120)!r}"
+            for _ in range(500 if status == 200 else 0):
                 line = resp.readline()
                 if not line:
                     break
@@ -443,14 +452,17 @@ class Pack:
                     dropped = True
                     break
         except (OSError, http.client.HTTPException) as e:
-            self.rep.add("stream-drop", "client drops mid-stream", "FAIL", f"{type(e).__name__}: {e}")
-            return
+            error = f"{type(e).__name__}: {e}"
         finally:
             if sock:
                 with contextlib.suppress(OSError):
                     sock.shutdown(socket.SHUT_RDWR)
             conn.close()
-        self.note(f"{self.run}-drop", body, t0, 200, "dropped" if dropped else "answered", line if dropped else b"")
+        end = "dropped" if dropped else "cut" if error and status == 200 else ended(status)
+        self.note(f"{self.run}-drop", body, t0, status, end, line if dropped else b"")
+        if error:
+            self.rep.add("stream-drop", "client drops mid-stream", "FAIL", error)
+            return
         if not dropped:
             self.rep.add("stream-drop", "client drops mid-stream", "SKIP", "the stream ended before any content")
             return
@@ -524,18 +536,19 @@ class Pack:
             return self.rep.add("hard-prompts", check, "FAIL", bad + "; nothing was sent")
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "hard-prompts.jsonl"), encoding="utf-8") as f:
             prompts = [json.loads(line) for line in f if line.strip()]
-        targets = (("build", self.url, self.key), ("baseline", self.baseline_url, self.baseline_key))
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             for prompt in prompts:
                 name = prompt.pop("id")
                 if prompt["model"] not in self.models:
                     prompt["model"] = self.models[0]
-                counts = {t: collections.Counter() for t, _, _ in targets}
+                counts = {"build": collections.Counter(), "baseline": collections.Counter()}
                 for n in range(self.opts.hard_repeats):
                     body = json.loads(json.dumps(prompt))
                     body["messages"][-1]["content"] += f"\n[{self.run} {name} {n}]"
                     data = json.dumps(body, ensure_ascii=False).encode()
-                    futures = {t: pool.submit(call, url, "POST", CHAT, key, data, timeout=180) for t, url, key in targets}
+                    futures = {"build": pool.submit(self.send, self.key, data, timeout=180),
+                               "baseline": pool.submit(call, self.baseline_url, "POST", CHAT, self.baseline_key, data,
+                                                       timeout=180)}
                     for t, fut in futures.items():
                         counts[t][self.kind(fut.result(), prompt.get("stream"))] += 1
                 detail = "; ".join(f"{t}: " + ", ".join(f"{k} {c[k]}" for k in ("answered", "empty", "refused"))

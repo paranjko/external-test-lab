@@ -45,7 +45,7 @@ DUMP = SCHEMA + cost("100", 5, 800, 0, 0, "loser", "lost") + cost("100", 6, 900,
 
 
 def sent(group, sec, end, answer_id=None, request="r", seconds=1.0):
-    return {"group": group, "request": request, "model": "m/one", "stream": True, "sent": f"{DAY}{sec:02d}.000Z",
+    return {"group": group, "request": request, "model": "m/one", "stream": True, "sent": f"{DAY}{sec:06.3f}Z",
             "seconds": seconds, "status": 200 if answer_id else 503, "end": end, "id": answer_id}
 
 
@@ -90,6 +90,12 @@ class Charges(unittest.TestCase):
                         "body not received 400: connection closed"):
             row = got[("bad-client", outcome)]
             self.assertEqual((row["requests"], row["nonces"], row["charged"]), (1, 0, 0), outcome)
+
+    def test_a_refusal_right_after_a_group_change_goes_to_the_new_group(self):
+        run = [sent("smoke", 6, "answered", "devshard-100-7", seconds=5.2), sent("bad-client", 11.3, "refused")]
+        got = outcomes(report(run))
+        self.assertIn(("bad-client", "failed_before_first_byte: no escrow capacity"), got)
+        self.assertEqual({g for g, _ in got}, {"smoke", "bad-client"})
 
     def test_other_keys_and_other_times_are_left_out(self):
         doc = report()

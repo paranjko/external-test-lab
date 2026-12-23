@@ -30,7 +30,7 @@ python3 testing/gateway-regression/gateway_regression.py --report report.json
 
 ## What a request was charged
 
-`--requests FILE` writes every chat request of the run as a JSON line: group, request id, model, time, status, how it ended for the client (`answered`, `refused`, `dropped`, `cut`, `no answer`), the `finish_reason` and the answer id. `charges.py` joins that file with the gateway log and with ledger dumps of [snapshots.sh](../gateway-accounting):
+`--requests FILE` writes every chat request to the checked gateway as a JSON line: group, request id, model, time, status, how it ended for the client (`answered`, `refused`, `dropped`, `cut`, `no answer`), the `finish_reason` and the answer id. `charges.py` joins that file with the gateway log and with ledger dumps of [snapshots.sh](../gateway-accounting):
 
 ```bash
 python3 testing/gateway-regression/charges.py --requests requests.jsonl \
