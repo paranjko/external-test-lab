@@ -1,0 +1,27 @@
+- name: User of the watch
+  ansible.builtin.user:
+    name: epoch-watch
+    system: true
+    home: "{{ epoch_watch_out }}"
+    create_home: false
+    shell: /usr/sbin/nologin
+
+- name: Settings folder
+  ansible.builtin.file:
+    path: "{{ epoch_watch_etc }}"
+    state: directory
+    owner: epoch-watch
+    mode: "0700"
+
+- name: SSH key of the gate
+  ansible.builtin.command: # noqa: command-instead-of-module
+    argv: [runuser, -u, epoch-watch, --, ssh-keygen, -q, -t, ed25519, -N, "", -C, epoch-watch, -f, "{{ epoch_watch_etc }}/id_ed25519"]
+    creates: "{{ epoch_watch_etc }}/id_ed25519"
+
+- name: Read the public key
+  ansible.builtin.command:
+    argv: [cat, "{{ epoch_watch_etc }}/id_ed25519.pub"]
+  register: epoch_watch_public
+  changed_when: false
+  failed_when: epoch_watch_public.rc != 0 and not ansible_check_mode
+  check_mode: false

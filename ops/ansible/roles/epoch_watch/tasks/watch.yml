@@ -1,0 +1,39 @@
+- name: Script folders
+  ansible.builtin.file:
+    path: "{{ epoch_watch_dir }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: [epoch-watch, host-behavior-analyzer, economic-auditor]
+
+- name: Scripts
+  ansible.builtin.copy:
+    src: "{{ epoch_watch_code }}/{{ item }}"
+    dest: "{{ epoch_watch_dir }}/{{ item }}"
+    mode: "0644"
+  loop:
+    - epoch-watch/epoch_watch.py
+    - host-behavior-analyzer/hba.py
+    - economic-auditor/ea.py
+
+- name: SSH settings of the gate
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "{{ epoch_watch_etc }}/{{ item }}"
+    mode: "0644"
+  loop: [ssh_config, known_hosts]
+
+- name: Service and timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop: [epoch-watch.service, epoch-watch.timer]
+  register: epoch_watch_units
+
+- name: Timer runs
+  ansible.builtin.systemd_service:
+    name: epoch-watch.timer
+    daemon_reload: "{{ epoch_watch_units is changed }}"
+    enabled: true
+    state: "{{ 'restarted' if epoch_watch_units is changed else 'started' }}"
+  when: not (ansible_check_mode and epoch_watch_units is changed)

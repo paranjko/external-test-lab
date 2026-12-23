@@ -1,0 +1,11 @@
+epoch_watch_code: "{{ playbook_dir }}/../../testing"
+epoch_watch_dir: /opt/epoch-watch
+epoch_watch_etc: /etc/epoch-watch
+epoch_watch_out: /var/lib/epoch-watch
+epoch_watch_gate: /usr/local/sbin/epoch-watch-gate
+epoch_watch_chain: https://node0.gonka-dev.net/chain-api
+epoch_watch_keep_days: 14
+# Every host with a gateway_container in the host list.
+epoch_watch_hosts: >-
+  {{ groups.validators | map('extract', hostvars) | selectattr('gateway_container', 'defined')
+  | map(attribute='inventory_hostname') | list }}

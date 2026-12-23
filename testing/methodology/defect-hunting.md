@@ -10,7 +10,7 @@ The search for defects that the client view of a build hides, on DevNet. The gat
 | Gateway build, step 4 | 3, bad client | 1 |
 | DevShard version, step 6 of [devshard.md](devshard.md) | 1, 2, 4 to 7 | as DevShard step 6 |
 | Stand update: chain, API, ML node | 1, 2, 4, 6 and 7, the same load before and after | 2 to 3 before, 2 to 3 after |
-| Stand between checks | 2, 4 and 5, every epoch | all the time |
+| Stand between checks | 2, 4 and 5, every epoch, by the [epoch watch](../epoch-watch) | all the time |
 | Dishonest host | 1 to 7 by scenario | 2 per scenario |
 
 ## Rules
@@ -66,7 +66,7 @@ The search for defects that the client view of a build hides, on DevNet. The gat
 | Quarantine settings | `GET /v1/admin/settings` and the `GATEWAY_*` variables of the container | at the start and after a restart | by hand |
 | Gateway log | a stream off the host | all the time | yes, by the load scripts |
 | Escrow settlements | chain | after each snapshot | yes, with `CHAIN_API` set |
-| PoC and confirmation PoC windows | chain | the whole run | by hand |
+| PoC and confirmation PoC windows | chain | the whole run | yes, by the epoch watch |
 | DevShard processes on hosts | `devshard-sample.sh` | the whole run | yes |
 | Client answers | `load.py` records | the whole run | yes |
 

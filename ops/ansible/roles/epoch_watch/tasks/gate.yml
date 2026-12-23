@@ -1,0 +1,36 @@
+- name: The key and the address of the watch are known
+  ansible.builtin.assert:
+    that:
+      - epoch_watch_key is match('ssh-ed25519 [A-Za-z0-9+/]+=* epoch-watch$') or ansible_check_mode
+      - epoch_watch_from is match('\d+\.\d+\.\d+\.\d+$')
+    quiet: true
+
+- name: The gateway ledger exists
+  ansible.builtin.command:
+    argv: [test, -f, "/srv/{{ gateway_container }}/state/accounting.db"]
+  changed_when: false
+  check_mode: false
+
+- name: Read the SSH host key
+  ansible.builtin.command:
+    argv: [cat, /etc/ssh/ssh_host_ed25519_key.pub]
+  register: epoch_watch_host_key
+  changed_when: false
+  check_mode: false
+
+- name: Command gate
+  ansible.builtin.copy:
+    src: "{{ epoch_watch_code }}/epoch-watch/gate.py"
+    dest: "{{ epoch_watch_gate }}"
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Key of the watch, from its host only, through the gate
+  ansible.builtin.lineinfile:
+    path: /root/.ssh/authorized_keys
+    regexp: " epoch-watch$"
+    line: >-
+      restrict,from="{{ epoch_watch_from }}/32",command="{{ epoch_watch_gate }} {{ gateway_container }}
+      /srv/{{ gateway_container }}/state/accounting.db" {{ epoch_watch_key }}
+    mode: "0600"

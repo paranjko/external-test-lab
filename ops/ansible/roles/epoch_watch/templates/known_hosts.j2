@@ -1,0 +1,3 @@
+{% for host in epoch_watch_hosts %}
+{{ hostvars[host].public_host }} {{ hostvars[host].epoch_watch_host_key.stdout.split()[:2] | join(' ') }}
+{% endfor %}

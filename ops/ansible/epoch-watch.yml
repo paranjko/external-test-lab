@@ -1,0 +1,30 @@
+- name: Key of the epoch watch
+  hosts: ops
+  become: true
+  gather_facts: false
+  tasks:
+    - name: User and key
+      ansible.builtin.include_role:
+        name: epoch_watch
+        tasks_from: key
+
+- name: Read-only gate on the gateway hosts
+  hosts: validators
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Gate and its key
+      ansible.builtin.include_role:
+        name: epoch_watch
+        tasks_from: gate
+      when: gateway_container is defined
+
+- name: Epoch watch
+  hosts: ops
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Scripts and timer
+      ansible.builtin.include_role:
+        name: epoch_watch
+        tasks_from: watch
