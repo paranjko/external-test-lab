@@ -3,15 +3,17 @@
 It answers the way the gateway source and recorded runs show: 401 for a wrong key, 413 over 10 MiB, 400 for a
 malformed body, admin routes only for the admin key, a redirect for an unclean path, a 400 when a body stalls
 past the read timeout, the first answer again for a repeated request. Each fault breaks one of these.
+A stream whose reader stops reading waits for it; slow_cut closes it instead, slow_breaks breaks later requests.
 """
 import collections, http.server, json, posixpath, re, socket, threading, time, uuid
 
 import cases
 
 FAULTS = ("wrong_key_ok", "bad_json_500", "no_cache", "stall_poisons", "stall_waits", "admin_open",
-          "path_bypass", "drop_breaks", "poc_no_capacity", "empty_answers", "chat_down",
+          "path_bypass", "drop_breaks", "poc_no_capacity", "empty_answers", "chat_down", "slow_cut", "slow_breaks",
           "reasoning_only", "chain_flaky",
-          "poc_refuses_second_model", "preserve_first_only", "poc_under_way", "poc_tail", "snapshot_flaky")
+          "poc_refuses_second_model", "poc_aborts", "poc_breaks", "preserve_first_only", "poc_under_way", "poc_tail",
+          "snapshot_flaky", "stream_waits")
 BLOCK_S, EPOCH, POC_IN = 0.2, 100, 20
 PHASE = {"poc_stage_duration": "60", "poc_exchange_duration": "60", "poc_validation_delay": "5",
          "poc_validation_duration": "40", "set_new_validators_delay": "20"}
@@ -59,9 +61,11 @@ class Server(http.server.ThreadingHTTPServer):
 
 
 class Stub:
-    def __init__(self, client_key, admin_key, models=("m/one", "m/two"), body_timeout=0.5, faults=()):
+    def __init__(self, client_key, admin_key, models=("m/one", "m/two"), body_timeout=0.5, faults=(),
+                 max_words=20, chunk_delay=0.02, slow_limit=0.2):
         assert set(faults) <= set(FAULTS), faults
         self.client_key, self.admin_key, self.models = client_key, admin_key, list(models)
+        self.max_words, self.chunk_delay, self.slow_limit = max_words, chunk_delay, slow_limit
         self.body_timeout, self.faults = body_timeout, set(faults)
         self.counts = collections.Counter()
         self.cache, self.poisoned, self.lock = {}, 0, threading.RLock()
@@ -72,6 +76,7 @@ class Stub:
             pass
         Handler.stub = stub
         self.server = Server(("127.0.0.1", 0), Handler)
+        self.server.socket.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
 
     def __enter__(self):
@@ -174,6 +179,9 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
     def route(self, method):
         s, path = self.stub, self.path.split("?", 1)[0]
         clean = "/" + posixpath.normpath(path).lstrip("/") + ("/" if path.endswith("/") and path != "/" else "")
+        if (method, path) == ("POST", "/v1/chat/completions"):
+            with s.lock:
+                s.counts["chat"] += 1
         body = self.read_body() if method == "POST" else b""
         if body is None:
             with s.lock:
@@ -221,6 +229,8 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
             return
         if "poc_no_capacity" in s.faults and abs(time.time() - s.poc_time()) < 1:
             return self.error(503, "no escrow capacity: all escrows are parked")
+        if "poc_breaks" in s.faults and time.time() >= s.poc_time():
+            return self.error(502, "context canceled")
         if len(body) > MAX_BODY:
             return self.error(413, "request body too large")
         try:
@@ -244,7 +254,7 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
             return self.send(200, cached, "text/event-stream" if stream else "application/json", close=stream)
         rid, created = "chatcmpl-" + uuid.uuid4().hex, int(time.time())
         field = "reasoning" if "reasoning_only" in s.faults else "content"
-        words = [] if "empty_answers" in s.faults else [f"w{i} " for i in range(min(int(doc.get("max_tokens", 16)), 20))]
+        words = [] if "empty_answers" in s.faults else [f"w{i} " for i in range(min(int(doc.get("max_tokens", 16)), s.max_words))]
         if not stream:
             data = json.dumps({"id": rid, "object": "chat.completion", "created": created, "model": doc["model"],
                                "choices": [{"index": 0, "message": {"role": "assistant", "content": "", field: "".join(words)},
@@ -252,6 +262,8 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
             with s.lock:
                 s.cache[body] = data
             return self.send(200, data)
+        if "stream_waits" in s.faults:
+            time.sleep(3)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.send_header("Connection", "close")
@@ -263,11 +275,23 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
                     "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]}) + "\n\n").encode()
         out = [event({"role": "assistant"})] + [event({field: w}) for w in words]
         out += [event({}, "stop"), b"data: [DONE]\n\n"]
+        slow = False
+        if "slow_cut" in s.faults:
+            self.connection.settimeout(s.slow_limit)
         try:
             for chunk in out:
+                began = time.time()
+                if "poc_aborts" in s.faults and created < s.poc_time() <= began:
+                    self.wfile.write(event({}, "abort") + b"data: [DONE]\n\n")
+                    return
                 self.wfile.write(chunk)
                 self.wfile.flush()
-                time.sleep(0.02)
+                slow = slow or time.time() - began > s.slow_limit
+                time.sleep(s.chunk_delay)
+        except (socket.timeout, TimeoutError):
+            with s.lock:
+                s.counts["slow_cut"] += 1
+            return
         except (BrokenPipeError, ConnectionResetError):
             with s.lock:
                 s.counts["client_cancelled"] += 1
@@ -277,3 +301,7 @@ class StubHandler(http.server.BaseHTTPRequestHandler):
         with s.lock:
             s.counts[("http", "200")] += 1
             s.cache[body] = b"".join(out)
+            if slow:
+                s.counts["slow_reader"] += 1
+                if "slow_breaks" in s.faults:
+                    s.poisoned = 1000

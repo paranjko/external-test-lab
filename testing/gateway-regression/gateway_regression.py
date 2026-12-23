@@ -10,19 +10,23 @@ Settings come only from the environment, so no key reaches the command line, the
   GATEWAY_MODELS      optional, comma-separated; default: the models listed by /v1/models
   GATEWAY_BASELINE_URL, GATEWAY_BASELINE_CLIENT_KEY   the baseline build for hard-prompts
   GATEWAY_CHAIN_RPC, GATEWAY_CHAIN_API                the chain for poc-start and the PoC phase
-Usage: gateway_regression.py [--group NAME ...] [--report FILE] [--markdown FILE] [options, see --help]
-poc-start waits for the next PoC start and runs only when named. Exit 0 when no check is FAIL, 1 otherwise.
+Usage: gateway_regression.py [--group NAME ...] [--report FILE] [--markdown FILE] [--requests FILE] [options]
+slow-reader runs only when named; so do poc-start and poc-drop, which wait for the next PoC start.
+Exit 0 when no check is FAIL, 1 otherwise.
 Without GATEWAY_URL or GATEWAY_CLIENT_KEY every check is SKIP.
 """
-import argparse, collections, concurrent.futures, contextlib, http.client, json, os, socket, ssl, sys, time, urllib.parse, uuid
+import argparse, collections, concurrent.futures, contextlib, http.client, json, os, socket, ssl, sys, threading, time
+import urllib.parse, uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cases  # noqa: E402
 
 PHASE = ("poc_stage_duration", "poc_exchange_duration", "poc_validation_delay", "poc_validation_duration",
          "set_new_validators_delay")
-GROUPS = ("smoke", "keys", "bad-client", "admin", "body-stall", "cache", "stream-drop", "hard-prompts", "poc-start")
-DEFAULT_GROUPS = GROUPS[:-1]
+GROUPS = ("smoke", "keys", "bad-client", "admin", "body-stall", "cache", "stream-drop", "hard-prompts",
+          "slow-reader", "poc-start", "poc-drop")
+AT_POC = ("poc-start", "poc-drop")
+DEFAULT_GROUPS = GROUPS[:-3]
 CHAT = "/v1/chat/completions"
 Answer = collections.namedtuple("Answer", "status headers body seconds error")
 
@@ -34,7 +38,7 @@ class ChainError(Exception):
 class Report:
     def __init__(self, secrets):
         self.secrets = [s for s in secrets if s]
-        self.rows = []
+        self.rows, self.requests = [], []
 
     def clean(self, text):
         for s in self.secrets:
@@ -57,8 +61,25 @@ def tls():
     return ctx
 
 
-def connect(url, timeout):
-    sock = socket.create_connection((url.hostname, url.port or (443 if url.scheme == "https" else 80)), timeout)
+def small_buffer(addr, timeout, rcvbuf):
+    """socket.create_connection with a receive buffer, which has to be set before the connect."""
+    error = OSError(f"no address for {addr[0]}")
+    for family, kind, proto, _, to in socket.getaddrinfo(*addr, type=socket.SOCK_STREAM):
+        sock = socket.socket(family, kind, proto)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
+            sock.settimeout(timeout)
+            sock.connect(to)
+            return sock
+        except OSError as e:
+            sock.close()
+            error = e
+    raise error
+
+
+def connect(url, timeout, rcvbuf=0):
+    addr = (url.hostname, url.port or (443 if url.scheme == "https" else 80))
+    sock = small_buffer(addr, timeout, rcvbuf) if rcvbuf else socket.create_connection(addr, timeout)
     if url.scheme == "https":
         sock = tls().wrap_socket(sock, server_hostname=url.hostname)
     return sock
@@ -130,6 +151,30 @@ def sse(body):
     return {"id": ids[0] if ids else None, "ids": ids, "text": text, "finish": finish, "done": done}
 
 
+def until_content(resp):
+    """Lines of a stream up to its first content; False when it ended before any."""
+    got = b""
+    for _ in range(2000):
+        line = resp.readline()
+        got += line
+        if not line or (line.startswith(b"data:") and sse(line)["text"]):
+            return got, bool(line)
+    return got, False
+
+
+def shut(sock):
+    with contextlib.suppress(OSError):
+        sock.shutdown(socket.SHUT_RDWR)
+
+
+def ended(status):
+    return "answered" if status == 200 else "refused" if status else "no answer"
+
+
+def stamp(t):
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(t)) + f".{int(t % 1 * 1000):03d}Z"
+
+
 def completion(body):
     """id, content and finish reason of a non-stream answer, or None when it is not one."""
     try:
@@ -172,9 +217,29 @@ class Pack:
         self.chain_api = urllib.parse.urlsplit((env.get("GATEWAY_CHAIN_API") or "").strip())
         self.opts, self.rep = opts, report
         self.run = time.strftime("gwreg-%Y%m%dT%H%M%SZ-", time.gmtime()) + uuid.uuid4().hex[:4]
+        self.group, self.sent, self.lock = "setup", [], threading.Lock()
 
-    def chat(self, body, key=None, timeout=120, rid=None):
-        return call(self.url, "POST", CHAT, self.key if key is None else key, body, timeout=timeout, rid=rid)
+    def note(self, rid, body, t0, status, end, answer=b""):
+        """One line of the --requests file: what the client sent and how it ended for the client."""
+        try:
+            doc = json.loads(body)
+            model, stream = str(doc.get("model")), bool(doc.get("stream"))
+        except (ValueError, AttributeError):
+            model, stream = "", False
+        view = (sse(answer) if stream else completion(answer)) or {}
+        with self.lock:
+            self.sent.append({"group": self.group, "request": rid, "model": model, "stream": stream,
+                              "sent": stamp(t0), "seconds": round(time.time() - t0, 3), "status": status,
+                              "end": end, "finish": view.get("finish") or None, "id": view.get("id")})
+
+    def send(self, key, body, timeout=120, rid=None):
+        rid, t0 = rid or "gwreg-" + uuid.uuid4().hex[:12], time.time()
+        a = call(self.url, "POST", CHAT, key, body, timeout=timeout, rid=rid)
+        self.note(rid, body, t0, a.status, ended(a.status), a.body if a.status == 200 else b"")
+        return a
+
+    def chat(self, body, key=None, **kw):
+        return self.send(self.key if key is None else key, body, **kw)
 
     def ok_request(self, tag, model=None):
         return self.chat(chat_body(model or self.models[0], f"Reply with the word OK. [{self.run} {tag}]"))
@@ -219,7 +284,7 @@ class Pack:
         body = chat_body(self.models[0], f"Reply with the word OK. [{self.run} keys]")
         a = self.chat(body, key="wrong-" + uuid.uuid4().hex)
         self.rep.add("keys", "wrong key", "PASS" if a.status == 401 else "FAIL", brief(a))
-        a = call(self.url, "POST", CHAT, None, body)
+        a = self.send(None, body)
         self.rep.add("keys", "no key", "PASS" if a.status in (401, 403) else "FAIL", brief(a))
 
     def bad_client(self):
@@ -283,8 +348,8 @@ class Pack:
         a = call(self.admin_url, "GET", f"/devshard/{cases.UNKNOWN_ESCROW}/v1/state", self.admin_key, timeout=30)
         self.rep.add("admin", "unknown escrow", "PASS" if a.status == 404 else "FAIL", brief(a))
 
-    def raw_request(self, rid):
-        body = chat_body(self.models[0], f"Reply with the word OK. [{rid}]", max_tokens=8).encode()
+    def raw_request(self, rid, body=None):
+        body = (body or chat_body(self.models[0], f"Reply with the word OK. [{rid}]", max_tokens=8)).encode()
         head = (f"POST {self.url.path.rstrip('/')}{CHAT} HTTP/1.1\r\nHost: {self.url.netloc}\r\n"
                 f"Authorization: Bearer {self.key}\r\nContent-Type: application/json\r\nX-Request-Id: {rid}\r\n"
                 f"Content-Length: {len(body)}\r\n\r\n").encode()
@@ -294,7 +359,8 @@ class Pack:
         o = self.opts
         before = metric_sum(self.metrics(), "devshard_http_requests_total", status="400")
         sock = connect(self.url, 120)
-        head, body = self.raw_request(f"{self.run}-stalled")
+        rid, t0 = f"{self.run}-stalled", time.time()
+        head, body = self.raw_request(rid)
         sock.sendall(head + body[:len(body) // 2])
         sock.settimeout(o.stall)
         try:
@@ -308,10 +374,11 @@ class Pack:
             resp = http.client.HTTPResponse(sock)
             resp.fp = Prefixed(first, sock.makefile("rb"))
             resp.begin()
-            text = resp.read().decode("utf-8", "replace")
-            status, keep = resp.status, not resp.will_close
+            raw = resp.read()
+            status, keep, text = resp.status, not resp.will_close, raw.decode("utf-8", "replace")
         except (OSError, http.client.HTTPException) as e:
-            status, keep, text = 0, False, f"{type(e).__name__}: {e}"
+            status, keep, raw, text = 0, False, b"", f"{type(e).__name__}: {e}"
+        self.note(rid, body, t0, status, ended(status), raw if status == 200 else b"")
         how = "answered while the body stalled" if early else f"no answer in {o.stall:g} s"
         self.rep.add("body-stall", "stalled request refused", "PASS" if status != 200 else "FAIL",
                      f"{status or 'connection closed'}, {how}: {text[:100]}")
@@ -319,15 +386,17 @@ class Pack:
         for i in range(o.same):
             if not keep:
                 break
-            head, body = self.raw_request(f"{self.run}-same-{i}")
+            rid, t0, raw = f"{self.run}-same-{i}", time.time(), b""
+            head, body = self.raw_request(rid)
             try:
                 sock.sendall(head + body)
                 resp = http.client.HTTPResponse(sock)
                 resp.begin()
-                resp.read()
+                raw = resp.read()
                 status, keep = resp.status, not resp.will_close
             except (OSError, http.client.HTTPException):
                 status, keep = 0, False
+            self.note(rid, body, t0, status, ended(status), raw if status == 200 else b"")
             sent += 1
             if status != 200:
                 bad.append(f"same connection {i + 1}: {status}")
@@ -374,19 +443,18 @@ class Pack:
     def stream_drop(self):
         body = chat_body(self.models[0], f"Count from 1 to 300, one number per line. [{self.run} drop]",
                          stream=True, max_tokens=512)
-        conn, sock = open_conn(self.url, 120), None
-        dropped = False
+        conn, sock, t0 = open_conn(self.url, 120), None, time.time()
+        dropped, line, status, error = False, b"", 0, ""
         try:
             conn.request("POST", self.url.path.rstrip("/") + CHAT, body=body,
                          headers={"Authorization": "Bearer " + self.key, "Content-Type": "application/json",
                                   "X-Request-Id": f"{self.run}-drop"})
             sock = conn.sock
             resp = conn.getresponse()
-            if resp.status != 200:
-                self.rep.add("stream-drop", "client drops mid-stream", "FAIL",
-                             f"the stream did not start: {resp.status} {resp.read(120)!r}")
-                return
-            for _ in range(500):
+            status = resp.status
+            if status != 200:
+                error = f"the stream did not start: {status} {resp.read(120)!r}"
+            for _ in range(500 if status == 200 else 0):
                 line = resp.readline()
                 if not line:
                     break
@@ -394,13 +462,17 @@ class Pack:
                     dropped = True
                     break
         except (OSError, http.client.HTTPException) as e:
-            self.rep.add("stream-drop", "client drops mid-stream", "FAIL", f"{type(e).__name__}: {e}")
-            return
+            error = f"{type(e).__name__}: {e}"
         finally:
             if sock:
                 with contextlib.suppress(OSError):
                     sock.shutdown(socket.SHUT_RDWR)
             conn.close()
+        end = "dropped" if dropped else "cut" if error and status == 200 else ended(status)
+        self.note(f"{self.run}-drop", body, t0, status, end, line if dropped else b"")
+        if error:
+            self.rep.add("stream-drop", "client drops mid-stream", "FAIL", error)
+            return
         if not dropped:
             self.rep.add("stream-drop", "client drops mid-stream", "SKIP", "the stream ended before any content")
             return
@@ -409,6 +481,55 @@ class Pack:
         self.rep.add("stream-drop", "client drops mid-stream", "PASS" if a.status == 200 else "FAIL",
                      f"dropped after the first content; the next request: {brief(a)[:80]}; "
                      "the cancel in the gateway log is not seen by a client")
+
+    def open_stream(self, sock, rid, body):
+        """A chat stream on the caller's socket, read the way the caller wants."""
+        sock.sendall(b"".join(self.raw_request(rid, body)))
+        resp = http.client.HTTPResponse(sock, method="POST")
+        resp.begin()
+        return resp
+
+    def long_stream(self, model, rid, max_tokens):
+        return chat_body(model, f"Count from 1 to 2000, one number per line. [{rid}]", stream=True, max_tokens=max_tokens)
+
+    def slow_reader(self):
+        o = self.opts
+        for n, model in enumerate(self.models):
+            check, rid = f"{model}: client stops reading for {o.slow_pause:g} s", f"{self.run}-slow-{n}"
+            body = self.long_stream(model, rid, o.slow_tokens)
+            sock, got, status, content, error, t0 = None, b"", 0, False, "", time.time()
+            try:
+                sock = connect(self.url, 120, rcvbuf=4096)
+                resp = self.open_stream(sock, rid, body)
+                status = resp.status
+                if status == 200:
+                    got, content = until_content(resp)
+                    if content:
+                        time.sleep(o.slow_pause)
+                        got += resp.read()
+                else:
+                    error = resp.read(120).decode("utf-8", "replace")
+            except http.client.IncompleteRead as e:
+                got, error = got + e.partial, "the answer ended early"
+            except (OSError, http.client.HTTPException) as e:
+                error = f"{type(e).__name__}: {e}"
+            finally:
+                if sock:
+                    shut(sock)
+                    sock.close()
+            view = sse(got)
+            end = "refused" if status not in (0, 200) else "answered" if view["done"] else "cut" if content else "no answer"
+            self.note(rid, body, t0, status, end, got)
+            if not content:
+                self.rep.add("slow-reader", check, "SKIP", f"the stream gave no content: {status or ''} {error}")
+                continue
+            size = f"{len(got)} bytes in {time.time() - t0:.0f} s"
+            self.rep.add("slow-reader", check, "INFO",
+                         f"the stream went on after the pause: [DONE], finish {view['finish'] or '-'}, {size}"
+                         if view["done"] else f"the stream was cut: no [DONE], {size}; {error or 'closed by the gateway'}")
+            time.sleep(o.drop_wait)
+            a = self.ok_request(f"after-slow-{n}", model)
+            self.rep.add("slow-reader", f"{model}: next request", "PASS" if a.status == 200 else "FAIL", brief(a)[:120])
 
     def kind(self, a, stream):
         if a.status != 200:
@@ -425,18 +546,19 @@ class Pack:
             return self.rep.add("hard-prompts", check, "FAIL", bad + "; nothing was sent")
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "hard-prompts.jsonl"), encoding="utf-8") as f:
             prompts = [json.loads(line) for line in f if line.strip()]
-        targets = (("build", self.url, self.key), ("baseline", self.baseline_url, self.baseline_key))
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             for prompt in prompts:
                 name = prompt.pop("id")
                 if prompt["model"] not in self.models:
                     prompt["model"] = self.models[0]
-                counts = {t: collections.Counter() for t, _, _ in targets}
+                counts = {"build": collections.Counter(), "baseline": collections.Counter()}
                 for n in range(self.opts.hard_repeats):
                     body = json.loads(json.dumps(prompt))
                     body["messages"][-1]["content"] += f"\n[{self.run} {name} {n}]"
                     data = json.dumps(body, ensure_ascii=False).encode()
-                    futures = {t: pool.submit(call, url, "POST", CHAT, key, data, timeout=180) for t, url, key in targets}
+                    futures = {"build": pool.submit(self.send, self.key, data, timeout=180),
+                               "baseline": pool.submit(call, self.baseline_url, "POST", CHAT, self.baseline_key, data,
+                                                       timeout=180)}
                     for t, fut in futures.items():
                         counts[t][self.kind(fut.result(), prompt.get("stream"))] += 1
                 detail = "; ".join(f"{t}: " + ", ".join(f"{k} {c[k]}" for k in ("answered", "empty", "refused"))
@@ -498,24 +620,123 @@ class Pack:
         self.models = [m for m in self.models if m in kept]
         return bool(self.models)
 
+    def poc_window(self, group, check):
+        """Wait until the next PoC start is poc_window seconds away; its block, or None with the reason reported."""
+        o = self.opts
+        target = (self.chain_value(self.chain_api, "/epoch_info", "latest_epoch", "poc_start_block_height")
+                  + self.chain_value(self.chain_api, "/params", "params", "epoch_params", "epoch_length"))
+        t0, h0 = time.time(), self.height()
+        while True:
+            time.sleep(o.chain_poll)
+            h, t = self.height(), time.time()
+            if h >= target:
+                return self.rep.add(group, check, "SKIP", f"block {target} came before the window opened")
+            if h > h0 and (target - h) * (t - t0) / (h - h0) <= o.poc_window:
+                return target
+            if t - t0 > o.poc_wait_max:
+                return self.rep.add(group, check, "SKIP", f"block {target} not reached in {o.poc_wait_max:g} s")
+
+    def hold(self, model, rid, live, cut, over):
+        """Read one long stream until it ends or its socket is shut from outside; None when over came before the send."""
+        body, t0, got, status, sock = self.long_stream(model, rid, self.opts.drop_tokens), time.time(), b"", 0, None
+        try:
+            sock = connect(self.url, 120)
+            with self.lock:
+                if over.is_set():
+                    return None
+                live[rid] = sock
+            resp = self.open_stream(sock, rid, body)
+            status = resp.status
+            if status == 200:
+                for line in iter(resp.readline, b""):
+                    got += line
+        except (OSError, http.client.HTTPException, ValueError):
+            pass
+        finally:
+            with self.lock:
+                live.pop(rid, None)
+            if sock:
+                sock.close()
+        view = sse(got)
+        end = ("refused" if status not in (0, 200) else "answered" if view["done"] else "dropped" if rid in cut else
+               "cut" if status else "no answer")
+        self.note(rid, body, t0, status, end, got)
+        return "waiting" if end == "dropped" and not status else end, bool(view["text"]), view["finish"]
+
+    def poc_drop(self):
+        o, check = self.opts, "client drops its streams at the PoC start"
+        if not self.chain_rpc.netloc or not self.chain_api.netloc:
+            return self.rep.add("poc-drop", check, "SKIP", "GATEWAY_CHAIN_RPC or GATEWAY_CHAIN_API is not set")
+        models, live, cut, held, sent, start = self.models, {}, set(), [], [], None
+        over = threading.Event()
+        try:
+            target = self.poc_window("poc-drop", check)
+            if target is None:
+                return
+            limit = time.time() + 10 * o.poc_window
+            with concurrent.futures.ThreadPoolExecutor(64) as pool:
+                try:
+                    opened, at = 0.0, self.height()
+                    while at < target - o.drop_lead and time.time() < limit:
+                        if time.time() - opened >= o.poc_interval:
+                            opened = time.time()
+                            for m in models:
+                                if sum(not f.done() for mm, f in held if mm == m) < o.drop_streams:
+                                    held.append((m, pool.submit(self.hold, m, f"{self.run}-pocdrop-{len(held)}", live, cut,
+                                                                over)))
+                        time.sleep(min(0.5, o.poc_interval))
+                        at = self.height()
+                    dropped = time.time()
+                finally:
+                    with self.lock:
+                        over.set()
+                        cut.update(live)
+                        for sock in live.values():
+                            shut(sock)
+                while start is None or time.time() - start < o.poc_window:
+                    tick = time.time()
+                    if start is None and self.height() >= target:
+                        start = tick = time.time()
+                    if start is None and tick > limit:
+                        return self.rep.add("poc-drop", check, "FAIL", f"the chain did not reach block {target}")
+                    sent += [(tick, m, pool.submit(self.ok_request, f"after-poc-drop-{len(sent)}", m)) for m in models]
+                    time.sleep(max(0.0, o.poc_interval - (time.time() - tick)))
+        except ChainError as e:
+            return self.rep.add("poc-drop", check, "FAIL", f"cannot read the chain: {e}")
+        clock, preserved = time.strftime("%H:%M:%S", time.gmtime(start)), self.preserved_models(target)
+        for model in models:
+            streams = [r for r in (f.result() for m, f in held if m == model) if r]
+            ends = collections.Counter(end for end, _, _ in streams)
+            content = sum(end == "dropped" and text for end, text, _ in streams)
+            aborted = sum(finish == "abort" for _, _, finish in streams)
+            got = [(t, f.result()) for t, m, f in sent if m == model]
+            later = [a for t, a in got if t >= start and t - dropped >= o.drop_wait]
+            refused = sum(b"no escrow capacity" in a.body.lower() for _, a in got)
+            before, after = (" ".join(f"{k}:{c}" for k, c in sorted(collections.Counter(
+                a.status for t, a in got if (t < start) == early).items())) or "none" for early in (True, False))
+            detail = (f"block {target} at {clock} UTC; {start - dropped:.1f} s before it, at block {at}: "
+                      f"{ends['dropped']} open streams dropped ({content} with content), {ends['waiting']} waiting, "
+                      f"{ends['answered']} ended ({aborted} abort), "
+                      f"{sum(ends[k] for k in ('refused', 'cut', 'no answer'))} failed; requests "
+                      f"before the start {before}, {o.poc_window:g} s after it {after}; no escrow capacity: {refused}")
+            if preserved is not None and model not in preserved:
+                verdict, detail = "SKIP", detail + "; the chain kept no node of this model for this PoC"
+            elif not ends["dropped"]:
+                verdict, detail = "SKIP", detail + "; no stream was open at the drop"
+            else:
+                verdict = "PASS" if any(a.status == 200 for a in later) and not refused else "FAIL"
+                detail += "" if verdict == "PASS" else "; no 200 after the start" if not refused else ""
+            self.rep.add("poc-drop", f"{model}: {check}", verdict, detail)
+
     def poc_start(self):
         o, check = self.opts, "no escrow capacity around the PoC start"
         if not self.chain_rpc.netloc or not self.chain_api.netloc:
             return self.rep.add("poc-start", check, "SKIP", "GATEWAY_CHAIN_RPC or GATEWAY_CHAIN_API is not set")
         models = self.models
         try:
-            target = (self.chain_value(self.chain_api, "/epoch_info", "latest_epoch", "poc_start_block_height")
-                      + self.chain_value(self.chain_api, "/params", "params", "epoch_params", "epoch_length"))
-            t0, h0 = time.time(), self.height()
-            while True:
-                time.sleep(o.chain_poll)
-                h, t = self.height(), time.time()
-                if h >= target:
-                    return self.rep.add("poc-start", check, "SKIP", f"block {target} came before the window opened")
-                if h > h0 and (target - h) * (t - t0) / (h - h0) <= o.poc_window:
-                    break
-                if t - t0 > o.poc_wait_max:
-                    return self.rep.add("poc-start", check, "SKIP", f"block {target} not reached in {o.poc_wait_max:g} s")
+            target = self.poc_window("poc-start", check)
+            if target is None:
+                return
             sent, seen, started = [], None, time.time()
             with concurrent.futures.ThreadPoolExecutor(64) as pool:
                 while seen is None or time.time() - seen < o.poc_window:
@@ -608,13 +829,16 @@ def run(env, groups, opts):
         return rep
     if not pack.resolve_models():
         return rep
-    models, rest = pack.models, [g for g in groups if g != "poc-start"]
+    models, rest = pack.models, [g for g in groups if g not in AT_POC]
+    rep.requests = pack.sent
     if rest and pack.skip_off_inference(rest):
         for g in rest:
+            pack.group = g
             getattr(pack, g.replace("-", "_"))()
-    if "poc-start" in groups:
-        pack.models = models
-        pack.poc_start()
+    for g in groups:
+        if g in AT_POC:
+            pack.models, pack.group = models, g
+            getattr(pack, g.replace("-", "_"))()
     return rep
 
 
@@ -630,8 +854,10 @@ def markdown(rep):
 
 def main(argv=None, env=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--group", action="append", choices=GROUPS, help="run only these groups; default all")
+    ap.add_argument("--group", action="append", choices=GROUPS,
+                    help="run only these groups; default all but slow-reader, poc-start and poc-drop")
     ap.add_argument("--report", help="JSON report file")
+    ap.add_argument("--requests", help="JSON lines file: every chat request of the run and how it ended")
     ap.add_argument("--markdown", help="append a Markdown table to this file")
     ap.add_argument("--stall", type=float, default=40, help="seconds the stalled body waits")
     ap.add_argument("--same", type=int, default=3, help="requests on the stalled connection")
@@ -642,6 +868,11 @@ def main(argv=None, env=None):
     ap.add_argument("--poc-window", type=float, default=30, help="seconds before and after the PoC start")
     ap.add_argument("--poc-interval", type=float, default=3,
                     help="seconds between rounds of requests, one to each model, around the PoC start")
+    ap.add_argument("--slow-pause", type=float, default=30, help="seconds the slow reader does not read")
+    ap.add_argument("--slow-tokens", type=int, default=2048, help="max_tokens of the slow reader's stream")
+    ap.add_argument("--drop-streams", type=int, default=4, help="streams per model kept open before the PoC start")
+    ap.add_argument("--drop-tokens", type=int, default=2048, help="max_tokens of a stream held for the drop")
+    ap.add_argument("--drop-lead", type=int, default=1, help="blocks before the PoC start at which the streams are dropped")
     ap.add_argument("--poc-wait-max", type=float, default=10800, help="longest wait for the next PoC start, s")
     ap.add_argument("--chain-poll", type=float, default=3, help="seconds between chain height reads")
     ap.add_argument("--chain-retries", type=int, default=10, help="failed chain reads in a row before FAIL")
@@ -656,6 +887,9 @@ def main(argv=None, env=None):
         with open(opts.report, "w") as f:
             json.dump({"started": started, "finished": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                        "groups": groups, "counts": dict(c), "results": rep.rows}, f, indent=1)
+    if opts.requests:
+        with open(opts.requests, "w") as f:
+            f.writelines(rep.clean(json.dumps(r)) + "\n" for r in rep.requests)
     if opts.markdown:
         with open(opts.markdown, "a") as f:
             f.write(markdown(rep))

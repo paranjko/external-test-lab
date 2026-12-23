@@ -1,5 +1,6 @@
 """Self-test of the pack against the local stub: no network beyond 127.0.0.1."""
-import argparse, contextlib, io, json, os, sys, tempfile, unittest
+import argparse, contextlib, io, json, os, re, socket, sys, tempfile, threading, unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gateway_regression as gr  # noqa: E402
@@ -10,24 +11,29 @@ ADMIN = "admin-key-for-the-self-test-00002"
 BASELINE = "baseline-key-for-the-self-test-03"
 HARD_MODEL = "Qwen/Qwen3-8B"
 FAST = ["--stall", "2", "--same", "2", "--fresh", "3", "--parallel", "4", "--drop-wait", "0.3",
-        "--hard-repeats", "2", "--poc-window", "1", "--poc-interval", "0.2", "--chain-poll", "0.2"]
+        "--hard-repeats", "2", "--poc-window", "1", "--poc-interval", "0.2", "--chain-poll", "0.2",
+        "--slow-pause", "0.6", "--slow-tokens", "3000", "--drop-streams", "2", "--drop-tokens", "3000"]
+LONG = {"max_words": 3000}
 
 
-def run(groups, faults=(), admin=True, extra=(), extra_env=None, models=("m/one", "m/two")):
-    with Stub(CLIENT, ADMIN, models=models, faults=faults) as stub, tempfile.TemporaryDirectory() as tmp:
+def run(groups, faults=(), admin=True, extra=(), extra_env=None, models=("m/one", "m/two"), stub_kw=None):
+    with Stub(CLIENT, ADMIN, models=models, faults=faults, **(stub_kw or {})) as stub, \
+            tempfile.TemporaryDirectory() as tmp:
         env = {"GATEWAY_URL": stub.url, "GATEWAY_CLIENT_KEY": CLIENT,
                "GATEWAY_CHAIN_RPC": stub.url + "/chain-rpc", "GATEWAY_CHAIN_API": stub.url + "/chain-api"}
         if admin:
             env["GATEWAY_ADMIN_KEY"] = ADMIN
         env.update(extra_env or {})
-        report = os.path.join(tmp, "report.json")
+        report, requests = os.path.join(tmp, "report.json"), os.path.join(tmp, "requests.jsonl")
         out = io.StringIO()
-        argv = FAST + ["--report", report] + [a for g in groups for a in ("--group", g)] + list(extra)
+        argv = FAST + ["--report", report, "--requests", requests]
+        argv += [a for g in groups for a in ("--group", g)] + list(extra)
         with contextlib.redirect_stdout(out):
             code = gr.main(argv, env)
-        with open(report) as f:
-            raw = f.read()
-        return code, json.loads(raw)["results"], out.getvalue() + raw, stub
+        with open(report) as f, open(requests) as q:
+            raw, sent = f.read(), q.read()
+        stub.sent = [json.loads(line) for line in sent.splitlines()]
+        return code, json.loads(raw)["results"], out.getvalue() + raw + sent, stub
 
 
 def verdicts(rows, group):
@@ -36,7 +42,7 @@ def verdicts(rows, group):
 
 class Healthy(unittest.TestCase):
     def test_every_group_passes(self):
-        groups = [g for g in gr.GROUPS if g != "hard-prompts"]
+        groups = [g for g in gr.GROUPS if g not in ("hard-prompts", "slow-reader", "poc-drop")]
         code, rows, text, _ = run(groups)
         failed = [r for r in rows if r["verdict"] != "PASS"]
         self.assertEqual(failed, [])
@@ -44,6 +50,113 @@ class Healthy(unittest.TestCase):
         self.assertEqual({r["group"] for r in rows}, set(groups))
         self.assertNotIn(CLIENT, text)
         self.assertNotIn(ADMIN, text)
+
+    def test_new_groups_run_only_when_named(self):
+        self.assertEqual(set(gr.GROUPS) - set(gr.DEFAULT_GROUPS), {"slow-reader", "poc-start", "poc-drop"})
+
+    def test_every_request_is_written_down(self):
+        _, _, text, stub = run(["keys", "stream-drop"])
+        ends = [(r["group"], r["status"], r["end"]) for r in stub.sent]
+        self.assertEqual(ends, [("keys", 401, "refused"), ("keys", 401, "refused"), ("stream-drop", 200, "dropped"),
+                                ("stream-drop", 200, "answered")])
+        self.assertTrue(all(r["request"] and r["sent"].endswith("Z") and r["model"] == "m/one" for r in stub.sent))
+        self.assertTrue(stub.sent[2]["id"].startswith("chatcmpl-"))
+        self.assertNotIn(CLIENT, text)
+
+    def test_no_group_sends_a_request_that_is_not_written_down(self):
+        for group in ("smoke", "keys", "bad-client", "body-stall", "cache", "stream-drop", "slow-reader", "poc-start",
+                      "poc-drop"):
+            with self.subTest(group):
+                _, _, _, stub = run([group])
+                self.assertEqual(len(stub.sent), stub.counts["chat"])
+                self.assertEqual({r["group"] for r in stub.sent}, {group})
+
+    def test_a_stalled_request_is_written_down_with_its_time(self):
+        _, _, _, stub = run(["body-stall"])
+        stalled = [r for r in stub.sent if r["request"].endswith("-stalled")]
+        self.assertEqual([(r["status"], r["end"]) for r in stalled], [(400, "refused")])
+        self.assertGreater(stalled[0]["seconds"], 0.4)
+        self.assertEqual(sum("-same-" in r["request"] for r in stub.sent), 0)
+        _, _, _, stub = run(["body-stall"], faults=["stall_waits"])
+        same = [r for r in stub.sent if "-same-" in r["request"]]
+        self.assertEqual([(r["status"], r["end"]) for r in same], [(200, "answered")] * 2)
+        self.assertTrue(all(r["id"] for r in same))
+
+    def test_a_stream_that_did_not_start_is_written_down(self):
+        _, _, _, stub = run(["stream-drop"], faults=["chat_down"])
+        self.assertEqual([(r["status"], r["end"]) for r in stub.sent], [(0, "no answer")])
+
+    def test_slow_reader_gets_the_rest_of_the_stream(self):
+        code, rows, _, stub = run(["slow-reader"], stub_kw=dict(LONG, chunk_delay=0))
+        got = verdicts(rows, "slow-reader")
+        self.assertEqual(got, {"m/one: client stops reading for 0.6 s": "INFO", "m/one: next request": "PASS",
+                               "m/two: client stops reading for 0.6 s": "INFO", "m/two: next request": "PASS"})
+        self.assertTrue(all("[DONE]" in r["detail"] for r in rows if r["verdict"] == "INFO"), rows)
+        self.assertEqual((code, stub.counts["slow_reader"]), (0, 2))
+        self.assertEqual([r["end"] for r in stub.sent if "-slow-" in r["request"]], ["answered", "answered"])
+
+    def test_slow_reader_cut_by_the_gateway_is_reported(self):
+        code, rows, _, stub = run(["slow-reader"], faults=["slow_cut"], stub_kw=dict(LONG, chunk_delay=0))
+        cut = [r["detail"] for r in rows if r["verdict"] == "INFO"]
+        self.assertTrue(len(cut) == 2 and all(d.startswith("the stream was cut: no [DONE]") for d in cut), rows)
+        self.assertEqual((code, stub.counts["slow_cut"]), (0, 2))
+        self.assertEqual([r["end"] for r in stub.sent if "-slow-" in r["request"]], ["cut", "cut"])
+
+    def test_slow_reader_without_content_is_skipped(self):
+        code, rows, _, _ = run(["slow-reader"], faults=["empty_answers"])
+        self.assertEqual(set(verdicts(rows, "slow-reader").values()), {"SKIP"})
+
+    def test_streams_are_dropped_at_the_poc_start(self):
+        code, rows, _, stub = run(["poc-drop"], stub_kw=LONG)
+        self.assertEqual(verdicts(rows, "poc-drop"), {"m/one: client drops its streams at the PoC start": "PASS",
+                                                      "m/two: client drops its streams at the PoC start": "PASS"})
+        self.assertTrue(all("2 open streams dropped (2 with content)" in r["detail"] for r in rows), rows)
+        self.assertEqual((code, stub.counts["client_cancelled"]), (0, 4))
+        dropped = [r for r in stub.sent if r["end"] == "dropped"]
+        self.assertEqual((len(dropped), {r["group"] for r in dropped}), (4, {"poc-drop"}))
+
+    def test_streams_are_dropped_before_the_poc_start_ends_them(self):
+        code, rows, _, stub = run(["poc-drop"], faults=["poc_aborts"], stub_kw=LONG)
+        self.assertEqual((code, set(verdicts(rows, "poc-drop").values())), (0, {"PASS"}), rows)
+        self.assertTrue(all("2 open streams dropped" in r["detail"] and "(0 abort)" in r["detail"]
+                            for r in rows), rows)
+
+    def test_streams_the_poc_start_ended_are_counted(self):
+        _, rows, _, stub = run(["poc-drop"], faults=["poc_aborts"], extra=["--drop-lead", "-2", "--poc-interval", "3"],
+                               stub_kw=LONG)
+        self.assertEqual(set(verdicts(rows, "poc-drop").values()), {"SKIP"}, rows)
+        self.assertTrue(all(re.search(r"0 open streams dropped .*\([1-9]\d* abort\)", r["detail"]) for r in rows), rows)
+        self.assertEqual([r["finish"] for r in stub.sent if "-pocdrop-" in r["request"]], ["abort"] * 2)
+
+    def test_requests_without_an_answer_yet_are_dropped_too(self):
+        _, rows, _, stub = run(["poc-drop"], faults=["stream_waits"])
+        self.assertEqual(set(verdicts(rows, "poc-drop").values()), {"SKIP"}, rows)
+        self.assertTrue(all("0 open streams dropped (0 with content), 2 waiting, 0 ended" in r["detail"] for r in rows), rows)
+        held = [r for r in stub.sent if "-pocdrop-" in r["request"]]
+        self.assertEqual([(r["status"], r["end"]) for r in held], [(0, "dropped")] * 4)
+        self.assertLess(max(r["seconds"] for r in held), 2.5)
+
+    def test_no_stream_starts_after_the_drop(self):
+        with Stub(CLIENT, ADMIN) as stub:
+            env = {"GATEWAY_URL": stub.url, "GATEWAY_CLIENT_KEY": CLIENT}
+            pack = gr.Pack(env, argparse.Namespace(drop_tokens=16), gr.Report([]))
+            over, live = threading.Event(), {}
+            over.set()
+            self.assertIsNone(pack.hold("m/one", "late", live, set(), over))
+            self.assertEqual((stub.counts["chat"], pack.sent, live), (0, [], {}))
+
+    def test_a_200_between_the_drop_and_the_poc_start_is_not_enough(self):
+        code, rows, _, _ = run(["poc-drop"], faults=["poc_breaks"], extra=["--drop-lead", "5", "--poc-window", "2"],
+                               stub_kw=LONG)
+        self.assertEqual((code, set(verdicts(rows, "poc-drop").values())), (1, {"FAIL"}), rows)
+        self.assertTrue(all("requests before the start 200:" in r["detail"] for r in rows), rows)
+
+    def test_poc_drop_skips_without_an_open_stream_or_the_chain(self):
+        code, rows, _, _ = run(["poc-drop"], extra=["--drop-streams", "0"])
+        self.assertEqual(set(verdicts(rows, "poc-drop").values()), {"SKIP"})
+        self.assertTrue(all("no stream was open at the drop" in r["detail"] for r in rows), rows)
+        _, rows, _, _ = run(["poc-drop"], extra_env={"GATEWAY_CHAIN_RPC": "", "GATEWAY_CHAIN_API": ""})
+        self.assertEqual(verdicts(rows, "poc-drop"), {"client drops its streams at the PoC start": "SKIP"})
 
     def test_smoke_covers_every_model_both_ways(self):
         _, rows, _, _ = run(["smoke"])
@@ -109,7 +222,12 @@ class Comparison(unittest.TestCase):
             if baseline:
                 env.update(GATEWAY_BASELINE_URL=base.url, GATEWAY_BASELINE_CLIENT_KEY=BASELINE)
             with contextlib.redirect_stdout(io.StringIO()) as out:
-                code = gr.main(FAST + ["--group", "hard-prompts"], env)
+                with tempfile.TemporaryDirectory() as tmp:
+                    path = os.path.join(tmp, "requests.jsonl")
+                    code = gr.main(FAST + ["--group", "hard-prompts", "--requests", path], env)
+                    if baseline:
+                        with open(path) as f:
+                            self.sent = [json.loads(line) for line in f]
         return code, out.getvalue()
 
     def test_counts_both_builds_without_a_verdict(self):
@@ -118,6 +236,7 @@ class Comparison(unittest.TestCase):
         self.assertEqual(out.count("INFO hard-prompts"), 2)
         self.assertIn("build: answered 2, empty 0, refused 0; baseline: answered 0, empty 2, refused 0", out)
         self.assertNotIn(BASELINE, out)
+        self.assertEqual([(r["group"], r["end"]) for r in self.sent], [("hard-prompts", "answered")] * 4)
 
     def test_prompt_moves_to_a_served_model(self):
         code, out = self.run_hard(models=("m/one",))
@@ -151,6 +270,18 @@ class Addresses(unittest.TestCase):
             rows = self.check({**env, "GATEWAY_CLIENT_KEY": CLIENT, "GATEWAY_ADMIN_KEY": ADMIN})
             self.assertEqual([(r["group"], r["verdict"]) for r in rows], [("setup", "FAIL")], env)
             self.assertIn("nothing was sent", rows[0]["detail"])
+
+    def test_small_buffer_tries_every_address(self):
+        with socket.create_server(("127.0.0.1", 0)) as closed:
+            refused = closed.getsockname()
+        with socket.create_server(("127.0.0.1", 0)) as live:
+            found = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", to) for to in (refused, live.getsockname())]
+            url = gr.urllib.parse.urlsplit("http://gateway.test:1")
+            with mock.patch.object(gr.socket, "getaddrinfo", return_value=found):
+                with gr.connect(url, 5, rcvbuf=4096) as sock:
+                    self.assertEqual(sock.getpeername(), live.getsockname())
+            with mock.patch.object(gr.socket, "getaddrinfo", return_value=found[:1]):
+                self.assertRaises(ConnectionRefusedError, gr.connect, url, 5, 4096)
 
     def test_model_names_are_masked(self):
         with Stub(CLIENT, ADMIN, models=[f"leak-{CLIENT}"]) as stub, tempfile.TemporaryDirectory() as tmp:
@@ -251,6 +382,20 @@ class Faults(unittest.TestCase):
                                extra_env={"GATEWAY_CHAIN_RPC": "", "GATEWAY_CHAIN_API": ""})
         self.assertEqual(verdicts(rows, "smoke")["m/one non-stream"], "FAIL")
         self.assertEqual(code, 1)
+
+    def test_slow_reader_breaks_later_requests(self):
+        code, rows, _, _ = run(["slow-reader"], faults=["slow_breaks"], stub_kw=dict(LONG, chunk_delay=0))
+        self.assertEqual(code, 1)
+        self.assertEqual(verdicts(rows, "slow-reader")["m/one: next request"], "FAIL")
+
+    def test_poc_drop_breaks_later_requests(self):
+        code, rows, _, _ = run(["poc-drop"], faults=["drop_breaks"], stub_kw=LONG)
+        self.assertEqual((code, set(verdicts(rows, "poc-drop").values())), (1, {"FAIL"}))
+
+    def test_poc_drop_with_a_model_the_chain_did_not_keep(self):
+        _, rows, _, _ = run(["poc-drop"], faults=["preserve_first_only"], stub_kw=LONG)
+        self.assertEqual(verdicts(rows, "poc-drop"), {"m/one: client drops its streams at the PoC start": "PASS",
+                                                      "m/two: client drops its streams at the PoC start": "SKIP"})
 
     def test_drop_breaks_later_requests(self):
         self.assert_fail(["stream-drop"], "drop_breaks", "stream-drop", "client drops mid-stream")
