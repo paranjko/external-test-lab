@@ -5,6 +5,8 @@ epoch_watch_out: /var/lib/epoch-watch
 epoch_watch_gate: /usr/local/sbin/epoch-watch-gate
 epoch_watch_chain: https://node0.gonka-dev.net/chain-api
 epoch_watch_keep_days: 14
+epoch_watch_alertmanager: http://127.0.0.1:9093
+epoch_watch_done: /var/lib/node_exporter/textfile_collector/epoch_watch.prom
 # Every host with a gateway_container in the host list.
 epoch_watch_hosts: >-
   {{ groups.validators | map('extract', hostvars) | selectattr('gateway_container', 'defined')

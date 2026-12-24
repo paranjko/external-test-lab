@@ -52,7 +52,17 @@ def settled(escrow, epoch):
 
 class Stand(http.server.BaseHTTPRequestHandler):
     """Chain REST API and Loki. Epoch N starts at block 100 N."""
-    epoch, lines, fail, queries = 11, [], None, []
+    epoch, lines, fail, queries, posts = 11, [], None, [], []
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if type(self).fail and type(self).fail in self.path:
+            self.send_error(500)
+            return
+        type(self).posts.append((self.path, body))
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
@@ -115,7 +125,7 @@ class Case(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dir, self.out = tmp.name, os.path.join(tmp.name, "out")
-        Stand.epoch, Stand.fail, Stand.queries = 11, None, []
+        Stand.epoch, Stand.fail, Stand.queries, Stand.posts = 11, None, [], []
         Stand.lines = [row for e in range(8, 13) for row in (
             gateway_line(e * LENGTH + 20, "attempt finished", request=f"r{e}", host="hostAAAA", terminal="won"),
             gateway_line(e * LENGTH + 20, "request finished", request=f"r{e}", model="Model/A", outcome="served"),
@@ -229,6 +239,94 @@ class Case(unittest.TestCase):
         Stand.epoch, Stand.fail = 12, None
         self.assertEqual(self.poll(1230), 0)
         self.assertEqual([(r["epoch"], r["problems"]) for r in self.table()], [("10", ""), ("11", "")])
+
+    def alerts(self, name):
+        return [a for _, body in Stand.posts for a in body if a["labels"]["alertname"] == name]
+
+    def test_the_daily_summary_goes_once_a_day_and_covers_each_epoch_once(self):
+        send = ("--alertmanager", self.url)
+        day = ew.DAILY + (T0 // 86400 + 1) * 86400  # the next time a summary is due
+        with mock.patch.object(ew, "DAILY", ew.DAILY - (day - T0 - 12300)):  # due at block 1230
+            self.assertEqual(self.poll(1130, *send), 0, self.printed)
+            self.assertEqual(self.poll(1140, *send), 0)
+            first, = self.alerts("EpochWatchDaily")
+            Stand.epoch = 12
+            self.assertEqual(self.poll(1229, *send), 0)
+            self.assertEqual(len(self.alerts("EpochWatchDaily")), 1)
+            self.assertEqual(self.poll(1231, *send), 0)
+            self.assertEqual(self.poll(1240, *send), 0)
+        _, second = self.alerts("EpochWatchDaily")
+        self.assertEqual(Stand.posts[0][0], "/api/v2/alerts")
+        self.assertEqual(first["annotations"], {
+            "epochs": "10-10", "epochs_total": "1", "reported": "1", "requests": "2", "served_percent": "50.0",
+            "failed_outside": "0", "escrows": "1", "escrows_bad": "0", "escrows_open": "0"})
+        self.assertEqual((second["annotations"]["epochs"], second["annotations"].get("escrows")), ("11-11", None))
+        self.assertEqual((first["labels"]["gateway"], first["labels"]["severity"]), ("gdc-node0", "info"))
+        self.assertNotEqual(first["labels"]["day"], second["labels"]["day"])
+        self.assertEqual(first["endsAt"], ew.iso(T0 + 11300 + ew.ALERT))
+
+    def test_the_summary_adds_epochs_and_counts_failures_outside_the_windows(self):
+        self.answer("ledger", LEDGER.replace("100, 60, 40", "100, 60, 41"))
+        self.assertEqual(self.poll(1130), 0)
+        self.assertEqual(Stand.posts, [])
+        Stand.epoch = 12
+        Stand.lines += [gateway_line(1130, "request finished", request=f"x{i}", model="Model/A", outcome=outcome)
+                        for i, outcome in enumerate(("failed_mid_stream", "failed_before_first_byte", "cache_hit"))]
+        Stand.lines.sort()
+        self.assertEqual(self.poll(1230, "--alertmanager", self.url), 0)
+        alert, = self.alerts("EpochWatchDaily")
+        self.assertEqual(alert["annotations"], {
+            "epochs": "10-11", "epochs_total": "2", "reported": "2", "requests": "7", "served_percent": "42.9",
+            "failed_outside": "2", "escrows": "1", "escrows_bad": "1", "escrows_open": "0"})
+
+    def test_a_summary_not_sent_is_sent_at_the_next_poll(self):
+        Stand.fail = "/api/v2/alerts"
+        self.assertEqual(self.poll(1130, "--alertmanager", self.url), 1)
+        self.assertIn("FAIL EpochWatchDaily", self.printed)
+        Stand.fail = None
+        self.assertEqual(self.poll(1131, "--alertmanager", self.url), 0)
+        self.assertEqual(len(self.alerts("EpochWatchDaily")), 1)
+
+    def test_the_summary_goes_when_the_chain_is_down(self):
+        Stand.fail = "epoch_info"
+        self.assertEqual(self.poll(1130, "--alertmanager", self.url), 1)
+        alert, = self.alerts("EpochWatchDaily")
+        self.assertEqual(alert["annotations"], {"epochs": "none", "epochs_total": "0", "reported": "0"})
+
+    def test_problems_in_a_message_are_short_and_without_addresses(self):
+        text = ew.brief("ssh: connect to 203.0.113.7 port 22; " + "x" * 400)
+        self.assertEqual((len(text), text[:41]), (300, "ssh: connect to <address> port 22; xxxxxx"))
+
+    def test_an_incomplete_epoch_is_told_once_with_its_reason(self):
+        send = ("--alertmanager", self.url)
+        self.assertEqual(self.poll(1130), 0)
+        Stand.epoch, Stand.fail = 12, "confirmation_poc_events/11"
+        self.assertEqual(self.poll(1230, *send), 1)
+        self.assertEqual(self.alerts("EpochWatchIncomplete"), [])
+        Stand.epoch = 13
+        self.answer("events 12", '{"events": []}')
+        self.assertEqual(self.poll(1330, *send), 1)
+        self.assertEqual(self.poll(1331, *send), 0)
+        alert, = self.alerts("EpochWatchIncomplete")
+        self.assertEqual((alert["labels"]["epoch"], alert["labels"]["gateway"]), ("11", "gdc-node0"))
+        self.assertTrue(alert["annotations"]["problems"].startswith("chain: "))
+        with mock.patch.object(ew, "DAILY", ew.DAILY - 86400):  # the next day
+            self.assertEqual(self.poll(1332, *send), 0)
+        notes = self.alerts("EpochWatchDaily")[-1]["annotations"]
+        self.assertEqual((notes["epochs"], notes["epochs_total"], notes["reported"]), ("11-12", "2", "1"))
+
+    def test_a_warning_not_sent_is_sent_once_alertmanager_is_back(self):
+        send = ("--alertmanager", self.url)
+        self.assertEqual(self.poll(1130, *send), 0)
+        Stand.lines = [r for r in Stand.lines if not 1100 <= (r[0] / 10 ** 9 - T0) / 10 < 1200]
+        Stand.epoch, Stand.fail = 13, "/api/v2/alerts"
+        self.assertEqual([self.poll(1330, *send), self.poll(1331, *send)], [1, 1])
+        self.assertEqual(self.alerts("EpochWatchIncomplete"), [])
+        Stand.fail = None
+        self.assertEqual([self.poll(1332, *send), self.poll(1333, *send)], [0, 0])
+        alert, = self.alerts("EpochWatchIncomplete")
+        self.assertEqual(alert["labels"]["epoch"], "11")
+        self.assertEqual([r["epoch"] for r in self.table()], ["10", "11", "12"])
 
     def test_one_gateway_down_keeps_the_report_of_the_other(self):
         two = ("gdc-node0=gateway-v6", "gdc-node2=gateway-v61")
