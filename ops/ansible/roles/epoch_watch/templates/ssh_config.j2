@@ -1,0 +1,13 @@
+{% for host in epoch_watch_hosts %}
+Host {{ hostvars[host].monitoring_alias }}
+  HostName {{ hostvars[host].public_host }}
+{% endfor %}
+Host *
+  User root
+  AddressFamily inet
+  IdentityFile {{ epoch_watch_etc }}/id_ed25519
+  IdentitiesOnly yes
+  UserKnownHostsFile {{ epoch_watch_etc }}/known_hosts
+  StrictHostKeyChecking yes
+  BatchMode yes
+  ConnectTimeout 10

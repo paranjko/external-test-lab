@@ -4,6 +4,7 @@
 
 | Playbook | Does |
 |---|---|
+| `epoch-watch.yml` | installs the [epoch watch](../../testing/epoch-watch) and its timer on the monitoring host, and its read-only SSH key on the hosts with a gateway |
 | `monitoring-targets.yml` | writes the Prometheus target files on the monitoring host from the host list |
 | `nginx.yml` | sets the ML proxy image from `versions.yml` on validator and ML hosts and recreates only that container |
 | `edge.yml` | on validators published over https: Caddy sends PROXY protocol to the proxy-router, which trusts it from the Docker network gateway; starts Caddy where none runs; restarts only in the Inference phase |

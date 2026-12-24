@@ -1,0 +1,18 @@
+[Unit]
+Description=Collect finished DevNet epochs and run both analyzers
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=epoch-watch
+StateDirectory=epoch-watch
+StateDirectoryMode=0750
+ExecStart=/usr/bin/python3 -B {{ epoch_watch_dir }}/epoch-watch/epoch_watch.py --out {{ epoch_watch_out }} --chain {{ epoch_watch_chain }} --keep-days {{ epoch_watch_keep_days }} --ssh "ssh -F {{ epoch_watch_etc }}/ssh_config"{% for host in epoch_watch_hosts %} {{ hostvars[host].monitoring_alias }}={{ hostvars[host].gateway_container }}{% endfor %}
+
+TimeoutStartSec=1h
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict

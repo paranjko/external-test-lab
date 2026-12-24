@@ -1,0 +1,3 @@
+epoch_watch_resolve: "python3 -c 'import socket,sys; print(socket.gethostbyname(sys.argv[1]))' "
+epoch_watch_from: "{{ lookup('ansible.builtin.pipe', epoch_watch_resolve ~ hostvars[groups.ops[0]].public_host) }}"
+epoch_watch_key: "{{ hostvars[groups.ops[0]].epoch_watch_public.stdout | default('made by the first run', true) }}"
