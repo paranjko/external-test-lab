@@ -1,0 +1,44 @@
+# Loki and its push endpoint on the monitoring host. Settings in .env, the password hash in caddy.env.
+# logs.config carries the hash of the mounted config: a new config recreates the container.
+name: logs-store
+services:
+  loki:
+    image: ${LOKI_IMAGE:?}
+    restart: unless-stopped
+    command: ["-config.file=/etc/loki/loki.yaml"]
+    labels:
+      logs.config: ${LOKI_CONFIG:?}
+    ports: ["127.0.0.1:3100:3100"]
+    volumes:
+      - ./loki:/etc/loki:ro
+      - loki-data:/loki
+    networks:
+      default: {}
+      grafana:
+        aliases: [loki]
+    mem_limit: 4g
+  push:
+    image: ${CADDY_IMAGE:?}
+    restart: unless-stopped
+    command: [caddy, run, --config, /etc/caddy/Caddyfile, --adapter, caddyfile]
+    labels:
+      logs.config: ${CADDY_CONFIG:?}
+    environment:
+      LOGS_PUSH_HOST: ${LOGS_PUSH_HOST:?}
+      LOGS_PUSH_USER: ${LOGS_PUSH_USER:?}
+    env_file: [caddy.env]
+    ports: ["${LOGS_PUSH_PORT:?}:3101"]
+    volumes:
+      - ./caddy:/etc/caddy:ro
+      - caddy-data:/data
+    depends_on: [loki]
+    mem_limit: 256m
+
+networks:
+  grafana:
+    external: true
+    name: ${LOGS_GRAFANA_NETWORK:?}
+
+volumes:
+  loki-data: {}
+  caddy-data: {}

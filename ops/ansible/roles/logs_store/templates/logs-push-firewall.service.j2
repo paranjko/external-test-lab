@@ -1,0 +1,11 @@
+[Unit]
+Description=Log push port open to the stand hosts
+After=gonka-firewall.service docker.service network-online.target
+Wants=network-online.target
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/logs-push-firewall start
+ExecStop=/usr/local/sbin/logs-push-firewall stop
+RemainAfterExit=yes
+[Install]
+WantedBy=multi-user.target

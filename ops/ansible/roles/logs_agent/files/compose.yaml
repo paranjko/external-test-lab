@@ -1,0 +1,29 @@
+# Alloy sends container logs and kernel and dockerd journal entries to the log store.
+# The image and the hash of the mounted config in .env; host label, push address and password in alloy.env.
+name: logs-agent
+services:
+  alloy:
+    image: ${ALLOY_IMAGE:?}
+    restart: unless-stopped
+    command:
+      - run
+      - /etc/alloy/config.alloy
+      - --storage.path=/var/lib/alloy/data
+      - --server.http.listen-addr=127.0.0.1:12345
+      - --disable-reporting
+    labels:
+      logs.config: ${ALLOY_CONFIG:?}
+    env_file: [alloy.env]
+    # Host paths must exist: a missing journal directory is not created.
+    volumes:
+      - ./alloy:/etc/alloy:ro
+      - {type: bind, source: /var/run/docker.sock, target: /var/run/docker.sock, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: /var/log/journal, target: /var/log/journal, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: /run/log/journal, target: /run/log/journal, read_only: true, bind: {create_host_path: false}}
+      - {type: bind, source: /etc/machine-id, target: /etc/machine-id, read_only: true, bind: {create_host_path: false}}
+      - alloy-data:/var/lib/alloy/data
+    mem_limit: 512m
+    cpus: 0.5
+
+volumes:
+  alloy-data: {}
