@@ -1,0 +1,28 @@
+{
+	admin off
+	auto_https disable_redirects
+	skip_install_trust
+	default_sni {$LOGS_PUSH_HOST}
+}
+
+# Pushes only, with the password; the CA of this Caddy signs the certificate.
+{$LOGS_PUSH_HOST}:3101 {
+	tls internal
+
+	@push {
+		method POST
+		path /loki/api/v1/push
+	}
+	handle @push {
+		basic_auth {
+			{$LOGS_PUSH_USER} {$LOGS_PUSH_HASH}
+		}
+		request_body {
+			max_size 16MB
+		}
+		reverse_proxy loki:3100
+	}
+	handle {
+		respond 404
+	}
+}

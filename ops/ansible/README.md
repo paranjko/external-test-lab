@@ -9,6 +9,8 @@
 | `edge.yml` | on validators published over https: Caddy sends PROXY protocol to the proxy-router, which trusts it from the Docker network gateway; starts Caddy where none runs; restarts only in the Inference phase |
 | `host-prep.yml` | prepares a host: Docker, NVIDIA driver and container toolkit on GPU roles, firewall |
 | `harden.yml` | on every host: SSH by key only, fail2ban; then checks the settings in force; a new host gets it after `host-prep.yml` |
+| `logs-store.yml` | on the monitoring host: Loki keeps 7 days of logs for the internal Grafana; a TLS push port with a password, open to the stand hosts only |
+| `logs-agent.yml` | Alloy on the stand hosts sends container logs and kernel and dockerd warnings to the store with secrets masked; needs `logs-store.yml` first |
 
 ```bash
 ./run.sh monitoring-targets.yml --check --diff   # show the difference, change nothing
@@ -19,3 +21,5 @@
 `run.sh` builds a pinned Ansible image and uses the caller's SSH config. Host `nodeN` is reached as `gdc-nodeN`. The firewall allows the monitoring host and, on an ML host, its validator; their addresses come from DNS at run time.
 
 A new NVIDIA driver stops the run: reboot the host and run the playbook again.
+
+`-e logs_remove=true` takes the log store or agent away, `-e logs_remove_data=true` also the stored logs, the push password and the CA. `tests/test-logs-local.sh` checks the log pipeline in local Docker.

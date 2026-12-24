@@ -1,0 +1,7 @@
+logs_agent_store: "{{ groups['ops'] | first }}"
+# The inventory address of a host is a template of its name: a delegated task needs the store's own.
+logs_agent_store_host: "{{ hostvars[logs_agent_store].ansible_host }}"
+logs_agent_url: "https://{{ hostvars[logs_agent_store].public_host }}:{{ logs_push_port }}/loki/api/v1/push"
+# Log drivers Alloy can read through the Docker API.
+logs_agent_drivers: [local, json-file, journald]
+logs_agent_config: "{{ (lookup('ansible.builtin.file', 'alloy/config.alloy') ~ logs_agent_ca) | hash('sha256') }}"

@@ -1,0 +1,5 @@
+logs_store_chain: LOGS_PUSH
+logs_store_host: "{{ public_host }}"
+logs_store_resolve: "python3 -c 'import socket,sys; print(socket.gethostbyname(sys.argv[1]))' "
+logs_store_loki_config: "{{ lookup('ansible.builtin.file', 'loki/loki.yaml') | hash('sha256') }}"
+logs_store_caddy_config: "{{ lookup('ansible.builtin.file', 'caddy/Caddyfile') | hash('sha256') }}"

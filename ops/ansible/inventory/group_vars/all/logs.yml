@@ -1,0 +1,15 @@
+# Central logs. Hosts push to logs_push_port of the monitoring host over TLS with a password;
+# its firewall opens the port to these hosts only. logs-agent.yml runs on the same groups.
+logs_hosts: "{{ groups['validators'] + groups['ml'] + groups['ops'] }}"
+logs_push_port: 3101
+logs_push_user: stand
+logs_store_dir: /srv/logs-store
+logs_agent_dir: /srv/logs-agent
+# The internal Grafana of the monitoring host; the public one never gets the log source.
+logs_grafana_container: gdc-ops-grafana-1
+logs_grafana_network: gdc-ops_default
+logs_grafana_datasources: "{{ monitoring_ops_dir }}/grafana/provisioning/datasources"
+logs_public_grafana_url: http://127.0.0.1:3001
+# -e logs_remove=true takes the store or the agent away; -e logs_remove_data=true also deletes the stored logs, the password and the CA.
+logs_remove: false
+logs_remove_data: false

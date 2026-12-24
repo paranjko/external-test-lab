@@ -1,0 +1,6 @@
+- name: Log store on the monitoring host
+  hosts: ops
+  become: true
+  gather_facts: false
+  roles:
+    - logs_store
