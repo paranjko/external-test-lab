@@ -24,6 +24,8 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 INFERENCE = "/productscience/inference/inference"
 PAGE = 5000  # the default entry limit of a Loki query
+DAILY = 3600  # seconds after 00:00 UTC of the daily summary
+ALERT = 3600  # seconds an alert stays active, so Alertmanager can retry a failed send
 COLUMNS = ("epoch", "start_utc", "end_utc", "made_utc", "gateway", "log_lines", "requests", "served",
            "money", "problems")
 
@@ -34,6 +36,11 @@ def iso(seconds):
 
 def seconds(text):
     return datetime.datetime.fromisoformat(text[:19] + "+00:00").timestamp()
+
+
+def brief(problems):
+    """Problems for a message: no addresses, 300 characters at most."""
+    return re.sub(r"\b\d+(\.\d+){3}\b", "<address>", "; ".join(problems))[:300]
 
 
 def get_json(url):
@@ -94,7 +101,7 @@ class Watch:
         self.out, self.loki, self.ssh = args.out, args.loki, shlex.split(args.ssh)
         self.chain_api, self.chain = args.chain, Chain(args.chain)
         self.gateways = collections.OrderedDict(g.split("=", 1) for g in args.gateway)
-        self.settle, self.keep = args.settle, args.keep_days
+        self.settle, self.keep, self.alerts = args.settle, args.keep_days, args.alertmanager.rstrip("/")
         self.ledger = os.path.join(self.out, "ledger")
         self.table = os.path.join(self.out, "epochs.tsv")
         os.makedirs(self.ledger, exist_ok=True)
@@ -247,7 +254,73 @@ class Watch:
                                     money=money.get(host, "no escrows"),
                                     problems="; ".join(problems["all"] + problems[host])))
             self.log(f"epoch {epoch} reported" + ("" if ok else ", incomplete"))
+            self.send("EpochWatchIncomplete", "warning", [
+                ({"gateway": h, "epoch": str(epoch)}, {"problems": brief(problems["all"] + problems[h])})
+                for h in self.gateways if problems["all"] or problems[h]])
         return ok
+
+    def send(self, name, severity, alerts):
+        """Post alerts, a list of (labels, annotations), to Alertmanager in one request."""
+        if not self.alerts or not alerts:
+            return True
+        end = iso(time.time() + ALERT)
+        body = [{"labels": {"alertname": name, "severity": severity, **labels}, "annotations": notes, "endsAt": end}
+                for labels, notes in alerts]
+        req = urllib.request.Request(self.alerts + "/api/v2/alerts", json.dumps(body).encode(),
+                                     {"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=30):
+                return True
+        except OSError as err:
+            self.log(f"FAIL {name}: {err}")
+            return False
+
+    def daily(self):
+        """Once a day, a summary per gateway of the epochs reported since the one before."""
+        path = os.path.join(self.out, "daily.json")
+        last = {"day": "", "epoch": -1}
+        if os.path.exists(path):
+            with open(path) as f:
+                last = json.load(f)
+        day = iso(time.time() - DAILY)[:10]
+        if not self.alerts or day == last["day"]:
+            return True
+        rows = []
+        if os.path.exists(self.table):
+            with open(self.table, newline="") as f:
+                rows = [r for r in csv.DictReader(f, delimiter="\t") if int(r["epoch"]) > last["epoch"]]
+        if not self.send("EpochWatchDaily", "info", [
+                ({"gateway": h, "day": day}, self.summary([r for r in rows if r["gateway"] == h]))
+                for h in self.gateways]):
+            return False
+        with open(path + ".part", "w") as f:
+            json.dump({"day": day, "epoch": max([last["epoch"]] + [int(r["epoch"]) for r in rows])}, f)
+        os.replace(path + ".part", path)
+        return True
+
+    def summary(self, rows):
+        """Facts of the summary; one without data is left out, so it does not read as a zero."""
+        epochs = [int(r["epoch"]) for r in rows]
+        requests, served = (sum(int(r[k] or 0) for r in rows) for k in ("requests", "served"))
+        failed, escrows = 0, collections.Counter()
+        for r in rows:
+            for status, n in re.findall(r"([A-Z]+) (\d+)", r["money"]):
+                escrows[status] += int(n)
+            path = os.path.join(self.out, "epochs", f"e{r['epoch']}", f"hosts-{r['gateway']}.json")
+            if os.path.exists(path):
+                with open(path) as f:
+                    failed += sum(n for q in json.load(f)["requests"] if q["window"] == "outside"
+                                  for k, n in q["outcomes"].items() if k.startswith("failed"))
+        notes = {"epochs": f"{min(epochs)}-{max(epochs)}" if epochs else "none", "epochs_total": len(epochs),
+                 "reported": sum(not r["problems"] for r in rows)}
+        if any(r["requests"] for r in rows):
+            notes.update(requests=requests, failed_outside=failed)
+        if requests:
+            notes["served_percent"] = f"{100 * served / requests:.1f}"
+        if escrows:
+            notes.update(escrows=sum(escrows.values()), escrows_bad=escrows["FAIL"],
+                         escrows_open=escrows["PENDING"] + escrows["INCONCLUSIVE"])
+        return {k: str(v) for k, v in notes.items()}
 
     def prune(self):
         """Raw logs, dumps and settlements go after the keep time; the reports and epochs.tsv stay."""
@@ -267,6 +340,17 @@ class Watch:
 
     def poll(self):
         ok = self.health()
+        try:
+            ok = self.epochs() and ok
+        except (OSError, ValueError, KeyError) as err:
+            self.log(f"FAIL {type(err).__name__}: {err}")
+            ok = False
+        ok = self.daily() and ok
+        self.prune()
+        return 0 if ok else 1
+
+    def epochs(self):
+        ok = True
         current, start = self.chain.current()
         newest = current - 1
         if time.time() < seconds(self.chain.time_of(start)) + self.settle:
@@ -274,8 +358,7 @@ class Watch:
         last = self.last_done()
         for epoch in range(newest if last is None else last + 1, newest + 1):
             ok = self.report(epoch, current, final=epoch < newest) and ok
-        self.prune()
-        return 0 if ok else 1
+        return ok
 
 
 def main(argv=None):
@@ -285,14 +368,10 @@ def main(argv=None):
     ap.add_argument("--chain", required=True, help="chain REST API, e.g. https://node0.gonka-dev.net/chain-api")
     ap.add_argument("--loki", default="http://127.0.0.1:3100")
     ap.add_argument("--ssh", default="ssh -o BatchMode=yes -o ConnectTimeout=10", help="SSH command of the gate key")
+    ap.add_argument("--alertmanager", default="", help="Alertmanager URL for the daily summary; empty sends nothing")
     ap.add_argument("--settle", type=int, default=2700, help="seconds after an epoch ends before its report")
     ap.add_argument("--keep-days", type=float, default=14, help="days to keep raw logs, dumps and settlements")
-    watch = Watch(ap.parse_args(argv))
-    try:
-        return watch.poll()
-    except (OSError, ValueError, KeyError) as err:
-        watch.log(f"FAIL {type(err).__name__}: {err}")
-        return 1
+    return Watch(ap.parse_args(argv)).poll()
 
 
 if __name__ == "__main__":

@@ -8,8 +8,10 @@ Type=oneshot
 User=epoch-watch
 StateDirectory=epoch-watch
 StateDirectoryMode=0750
-ExecStart=/usr/bin/python3 -B {{ epoch_watch_dir }}/epoch-watch/epoch_watch.py --out {{ epoch_watch_out }} --chain {{ epoch_watch_chain }} --keep-days {{ epoch_watch_keep_days }} --ssh "ssh -F {{ epoch_watch_etc }}/ssh_config"{% for host in epoch_watch_hosts %} {{ hostvars[host].monitoring_alias }}={{ hostvars[host].gateway_container }}{% endfor %}
+ExecStart=/usr/bin/python3 -B {{ epoch_watch_dir }}/epoch-watch/epoch_watch.py --out {{ epoch_watch_out }} --chain {{ epoch_watch_chain }} --keep-days {{ epoch_watch_keep_days }} --alertmanager {{ epoch_watch_alertmanager }} --ssh "ssh -F {{ epoch_watch_etc }}/ssh_config"{% for host in epoch_watch_hosts %} {{ hostvars[host].monitoring_alias }}={{ hostvars[host].gateway_container }}{% endfor %}
 
+# Prometheus reads the age of this file: the last poll without an error.
+ExecStartPost=+/usr/bin/touch {{ epoch_watch_done }}
 TimeoutStartSec=1h
 Nice=10
 NoNewPrivileges=true
