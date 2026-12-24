@@ -5,6 +5,7 @@ import sys
 import urllib.request
 
 TITLE = "Hosts differ from the repository"
+PRIVATE = {"harden.yml"}  # its differences stay in the log on the runner
 
 
 def api(method, path, body=None):
@@ -50,8 +51,15 @@ def main():
     if done != playbooks:
         sys.exit(f"no result from {', '.join(sorted(playbooks - done))}")
 
+    private = [r for r in rows if r["playbook"] in PRIVATE and r["status"] != "unreachable"]
+    rows = [r for r in rows if r not in private]
+    if private:
+        output(runner_log=os.path.join(os.path.dirname(os.path.abspath(path)), "harden.log"))
+
     run = f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
-    if not rows:
+    if not rows and private:
+        text = "The differences are in the log on the runner."
+    elif not rows:
         text = f"No difference on {len(playbooks)} playbooks."
     else:
         lines = ["| Host | Playbook | Task | Status |", "|---|---|---|---|"]
@@ -62,8 +70,8 @@ def main():
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
         f.write(text + "\n")
     if not rows:
-        output(drift="no")
-        return
+        output(drift="yes" if private else "no")
+        sys.exit(text if private else 0)
 
     number = open_issue()
     if number:

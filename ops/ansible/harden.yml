@@ -1,0 +1,6 @@
+- name: SSH by key only and fail2ban on every host
+  hosts: all
+  become: true
+  gather_facts: false
+  roles:
+    - harden

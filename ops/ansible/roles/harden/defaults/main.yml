@@ -1,3 +1,9 @@
+harden_ssh_port: "{{ harden_sshd.stdout | regex_search('(?m)^port (\\d+)$', '\\1') | first }}"
+harden_ssh_settings:
+  - pubkeyauthentication yes
+  - passwordauthentication no
+  - kbdinteractiveauthentication no
+  - permitrootlogin prohibit-password
 harden_jail:
   maxretry: 5
   findtime: 10m

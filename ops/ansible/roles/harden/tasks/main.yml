@@ -1,6 +1,12 @@
-- name: Fail2ban and security updates
+- name: SSH settings on disk
+  ansible.builtin.command: sshd -T
+  register: harden_sshd
+  changed_when: false
+  check_mode: false
+
+- name: Fail2ban
   ansible.builtin.apt:
-    name: [fail2ban, unattended-upgrades]
+    name: fail2ban
 
 - name: SSH jail
   ansible.builtin.template:
@@ -9,12 +15,11 @@
     mode: "0644"
   notify: Restart fail2ban
 
-- name: Fail2ban and security updates running
+- name: Fail2ban running
   ansible.builtin.systemd_service:
-    name: "{{ item }}"
+    name: fail2ban
     enabled: true
     state: started
-  loop: [fail2ban, unattended-upgrades]
 
 - name: Find SSH settings that allow passwords
   ansible.builtin.find:
@@ -40,3 +45,32 @@
     dest: /etc/ssh/sshd_config.d/10-gdc.conf
     mode: "0644"
   notify: SSH settings changed
+
+- name: Load the changes before the checks
+  ansible.builtin.meta: flush_handlers
+
+- name: SSH settings in force
+  ansible.builtin.command: sshd -T -C user=root,host=localhost,addr=127.0.0.1
+  register: harden_sshd_in_force
+  changed_when: false
+  check_mode: false
+  failed_when: harden_sshd_in_force.stdout | replace('without-password', 'prohibit-password') | split('\n') is not superset(harden_ssh_settings)
+
+# sshd -T reads the files; the running service may still hold older ones.
+- name: The running SSH service offers keys only
+  ansible.builtin.command: >-
+    ssh -F none -p {{ harden_ssh_port }} -o BatchMode=yes -o PreferredAuthentications=none -o ConnectTimeout=5
+    -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@127.0.0.1
+  register: harden_ssh_offer
+  changed_when: false
+  check_mode: false
+  failed_when: "'Permission denied (publickey).' not in harden_ssh_offer.stderr"
+
+- name: SSH jail in force
+  ansible.builtin.command: fail2ban-client status sshd
+  register: harden_jail_status
+  changed_when: false
+  check_mode: false
+  until: harden_jail_status.rc == 0
+  retries: 5
+  delay: 2
