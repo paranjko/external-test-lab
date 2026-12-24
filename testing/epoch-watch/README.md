@@ -12,7 +12,7 @@ Steps 2, 4 and 5 of the [defect hunting methodology](../methodology/defect-hunti
 | `epochs/e<N>/hosts-<host>.md`, `money.md` | the full reports, also as `.json` |
 | `epochs/e<N>/gateway-<host>.jsonl.gz`, `ledger/` | the collected data, 14 days |
 | `watch.log` | health lines and every `FAIL` |
-| `daily.json` | the day and the last epoch of the latest daily summary |
+| `sent.json` | the last epochs Alertmanager has accepted; a message it did not accept goes with the next poll |
 
 A part that failed is retried at the next poll. When the next epoch is due, the epoch is recorded with its reason in `problems`. After an outage the missed epochs are made up from Loki; the gateway keeps its stats for the last epochs only. A poll with a `FAIL` ends with exit code 1. A `FAIL` of the audit is a result, not a failed poll. Quarantine checks are `SKIP`: the settings need an admin key, which the watch does not have.
 

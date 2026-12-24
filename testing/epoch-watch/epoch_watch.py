@@ -40,7 +40,7 @@ def seconds(text):
 
 def brief(problems):
     """Problems for a message: no addresses, 300 characters at most."""
-    return re.sub(r"\b\d+(\.\d+){3}\b", "<address>", "; ".join(problems))[:300]
+    return re.sub(r"\b\d+(\.\d+){3}\b", "<address>", problems)[:300]
 
 
 def get_json(url):
@@ -254,9 +254,6 @@ class Watch:
                                     money=money.get(host, "no escrows"),
                                     problems="; ".join(problems["all"] + problems[host])))
             self.log(f"epoch {epoch} reported" + ("" if ok else ", incomplete"))
-            self.send("EpochWatchIncomplete", "warning", [
-                ({"gateway": h, "epoch": str(epoch)}, {"problems": brief(problems["all"] + problems[h])})
-                for h in self.gateways if problems["all"] or problems[h]])
         return ok
 
     def send(self, name, severity, alerts):
@@ -275,28 +272,48 @@ class Watch:
             self.log(f"FAIL {name}: {err}")
             return False
 
-    def daily(self):
-        """Once a day, a summary per gateway of the epochs reported since the one before."""
-        path = os.path.join(self.out, "daily.json")
-        last = {"day": "", "epoch": -1}
+    def sent(self, **new):
+        """What Alertmanager has accepted: the day and last epoch of the summary, the last epoch told as incomplete."""
+        path = os.path.join(self.out, "sent.json")
+        state = {"day": "", "daily": -1, "incomplete": -1}
         if os.path.exists(path):
             with open(path) as f:
-                last = json.load(f)
+                state.update(json.load(f))
+        if new:
+            with open(path + ".part", "w") as f:
+                json.dump({**state, **new}, f)
+            os.replace(path + ".part", path)
+        return state
+
+    def rows(self, after):
+        if not os.path.exists(self.table):
+            return []
+        with open(self.table, newline="") as f:
+            return [r for r in csv.DictReader(f, delimiter="\t") if int(r["epoch"]) > after]
+
+    def incomplete(self):
+        """A warning per epoch recorded without its full report, repeated until Alertmanager accepts it."""
+        rows = [r for r in self.rows(self.sent()["incomplete"]) if r["problems"]]
+        if not self.alerts or not rows:
+            return True
+        ok = self.send("EpochWatchIncomplete", "warning", [
+            ({"gateway": r["gateway"], "epoch": r["epoch"]}, {"problems": brief(r["problems"])}) for r in rows])
+        if ok:
+            self.sent(incomplete=int(rows[-1]["epoch"]))
+        return ok
+
+    def daily(self):
+        """Once a day, a summary per gateway of the epochs reported since the one before."""
+        last = self.sent()
         day = iso(time.time() - DAILY)[:10]
         if not self.alerts or day == last["day"]:
             return True
-        rows = []
-        if os.path.exists(self.table):
-            with open(self.table, newline="") as f:
-                rows = [r for r in csv.DictReader(f, delimiter="\t") if int(r["epoch"]) > last["epoch"]]
-        if not self.send("EpochWatchDaily", "info", [
-                ({"gateway": h, "day": day}, self.summary([r for r in rows if r["gateway"] == h]))
-                for h in self.gateways]):
-            return False
-        with open(path + ".part", "w") as f:
-            json.dump({"day": day, "epoch": max([last["epoch"]] + [int(r["epoch"]) for r in rows])}, f)
-        os.replace(path + ".part", path)
-        return True
+        rows = self.rows(last["daily"])
+        ok = self.send("EpochWatchDaily", "info", [
+            ({"gateway": h, "day": day}, self.summary([r for r in rows if r["gateway"] == h])) for h in self.gateways])
+        if ok:
+            self.sent(day=day, daily=max([last["daily"]] + [int(r["epoch"]) for r in rows]))
+        return ok
 
     def summary(self, rows):
         """Facts of the summary; one without data is left out, so it does not read as a zero."""
@@ -345,6 +362,7 @@ class Watch:
         except (OSError, ValueError, KeyError) as err:
             self.log(f"FAIL {type(err).__name__}: {err}")
             ok = False
+        ok = self.incomplete() and ok
         ok = self.daily() and ok
         self.prune()
         return 0 if ok else 1

@@ -294,7 +294,7 @@ class Case(unittest.TestCase):
         self.assertEqual(alert["annotations"], {"epochs": "none", "epochs_total": "0", "reported": "0"})
 
     def test_problems_in_a_message_are_short_and_without_addresses(self):
-        text = ew.brief(["ssh: connect to 203.0.113.7 port 22", "x" * 400])
+        text = ew.brief("ssh: connect to 203.0.113.7 port 22; " + "x" * 400)
         self.assertEqual((len(text), text[:41]), (300, "ssh: connect to <address> port 22; xxxxxx"))
 
     def test_an_incomplete_epoch_is_told_once_with_its_reason(self):
@@ -314,6 +314,19 @@ class Case(unittest.TestCase):
             self.assertEqual(self.poll(1332, *send), 0)
         notes = self.alerts("EpochWatchDaily")[-1]["annotations"]
         self.assertEqual((notes["epochs"], notes["epochs_total"], notes["reported"]), ("11-12", "2", "1"))
+
+    def test_a_warning_not_sent_is_sent_once_alertmanager_is_back(self):
+        send = ("--alertmanager", self.url)
+        self.assertEqual(self.poll(1130, *send), 0)
+        Stand.lines = [r for r in Stand.lines if not 1100 <= (r[0] / 10 ** 9 - T0) / 10 < 1200]
+        Stand.epoch, Stand.fail = 13, "/api/v2/alerts"
+        self.assertEqual([self.poll(1330, *send), self.poll(1331, *send)], [1, 1])
+        self.assertEqual(self.alerts("EpochWatchIncomplete"), [])
+        Stand.fail = None
+        self.assertEqual([self.poll(1332, *send), self.poll(1333, *send)], [0, 0])
+        alert, = self.alerts("EpochWatchIncomplete")
+        self.assertEqual(alert["labels"]["epoch"], "11")
+        self.assertEqual([r["epoch"] for r in self.table()], ["10", "11", "12"])
 
     def test_one_gateway_down_keeps_the_report_of_the_other(self):
         two = ("gdc-node0=gateway-v6", "gdc-node2=gateway-v61")
