@@ -6,7 +6,7 @@
 
 - Python 3.10 or newer; standard library only, nothing to install
 - HTTPS access to `api.gonka-dev.net` and `gonka-dev.net`
-- a client API key from the DevNet Telegram key bot ([devnet/architecture.md](../devnet/architecture.md))
+- a client API key from the DevNet Telegram key bot ([devnet/architecture.md](../../devnet/architecture.md))
 
 ## Setup
 
@@ -45,7 +45,7 @@ Only after a dry run reports `READY`:
 bin/gcheck run --profile smoke
 ```
 
-The run sends at most two completions inside the send window and prints one verdict per check. Exit codes: `0` PASS, `1` FAIL, `2` INCONCLUSIVE, `3` BLOCKED, `4` stopped by a guard. Checks, guards and limits: [gonka-check/README.md](gonka-check/README.md).
+The run sends at most two completions inside the send window and prints one verdict per check. Exit codes: `0` PASS, `1` FAIL, `2` INCONCLUSIVE, `3` BLOCKED, `4` stopped by a guard. Checks, guards and limits: [gonka-check/README.md](../gonka-check/README.md).
 
 ## Gateways A and B
 
