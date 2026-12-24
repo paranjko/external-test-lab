@@ -15,7 +15,7 @@ The Lab provides an independent readiness recommendation. The final release deci
 
 ## Environments
 
-- **Community DevNet** (`gonka-dev.net`) — the primary environment: geographically distributed nodes, chain-accounted DevShard gateway, public dashboards. See [devnet/architecture.md](../devnet/architecture.md).
+- **Community DevNet** (`gonka-dev.net`) — the primary environment: geographically distributed nodes, chain-accounted DevShard gateway, public dashboards. See [devnet/architecture.md](../../devnet/architecture.md).
 - **Burst GPU capacity** — rented when release-candidate, large-model, or load testing requires it; usage itemized in monthly reports.
 - Keys, funds and completions stay on DevNet; never mainnet keys, funds, or inference.
 - Public mainnet chain reads (GET only, no key) are in scope for escrow-slot studies.
@@ -57,7 +57,7 @@ next iteration.
 
 ## Release assurance flow
 
-Handoff terms follow proposal §11: protocol releases — RC, upgrade notes, affected components, and test focus **at least 7 days** before the planned vote/rollout where feasible; DevShard validation — **at least 3 days** before the expected result. Requests are filed as [validation requests](../../../issues/new/choose).
+Handoff terms follow proposal §11: protocol releases — RC, upgrade notes, affected components, and test focus **at least 7 days** before the planned vote/rollout where feasible; DevShard validation — **at least 3 days** before the expected result. Requests are filed as [validation requests](../../../../issues/new/choose).
 
 ```
 RC handed off → Lab runs the Release Assurance Pack → Lab publishes a scorecard
@@ -82,8 +82,8 @@ Exact thresholds, SLAs, and test counts are agreed for each RC before the run.
 
 ## How the Lab works
 
-- **Transparent** — public run notes and a short scorecard per RC; planned and active work on the [public task board](https://github.com/users/paranjko/projects/1); findings in the [issue tracker](../../../issues).
+- **Transparent** — public run notes and a short scorecard per RC; planned and active work on the [public task board](https://github.com/users/paranjko/projects/1); findings in the [issue tracker](../../../../issues).
 - **Stable scenarios** — a regression pack runs every release; items are added when a past incident or confirmed defect warrants it.
-- **Defect quality** — every defect includes reproduction steps, expected vs actual behavior, impact, and severity (enforced by the [defect template](../../../issues/new/choose)); region, height/epoch, and relevant logs where applicable.
-- **Escalation** — release blockers go immediately to the designated Protocol Maintainer contact. Security-sensitive findings are reported privately first per [SECURITY.md](../SECURITY.md); public disclosure follows remediation or an agreed window.
+- **Defect quality** — every defect includes reproduction steps, expected vs actual behavior, impact, and severity (enforced by the [defect template](../../../../issues/new/choose)); region, height/epoch, and relevant logs where applicable.
+- **Escalation** — release blockers go immediately to the designated Protocol Maintainer contact. Security-sensitive findings are reported privately first per [SECURITY.md](../../SECURITY.md); public disclosure follows remediation or an agreed window.
 - **Clear scope** — each RC run covers only what is in the assurance pack agreed for that RC.
