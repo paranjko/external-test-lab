@@ -57,8 +57,12 @@
     daemon_reload: "{{ host_prep_fw_unit is changed }}"
   when: not (ansible_check_mode and host_prep_fw_unit is changed)
 
-- name: Firewall state
-  ansible.builtin.command: systemctl is-active gonka-firewall.service  # noqa: command-instead-of-module
+# The rollback removes the rules and leaves the unit active.
+- name: Firewall state  # noqa: command-instead-of-module
+  ansible.builtin.shell: >-
+    systemctl is-active gonka-firewall.service
+    && iptables -w -t mangle -C PREROUTING -j GONKA_INGRESS
+    && ip6tables -w -t mangle -C PREROUTING -j GONKA_INGRESS
   register: host_prep_fw_active
   changed_when: false
   failed_when: false
@@ -68,7 +72,7 @@
   ansible.builtin.set_fact:
     host_prep_fw_apply: >-
       {{ not ansible_check_mode and (host_prep_env is changed or host_prep_fw_scripts is changed
-      or host_prep_fw_unit is changed or host_prep_fw_active.stdout != 'active') }}
+      or host_prep_fw_unit is changed or host_prep_fw_active.rc != 0) }}
 
 - name: Apply the firewall with an automatic rollback
   when: host_prep_fw_apply | bool
