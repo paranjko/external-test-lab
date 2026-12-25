@@ -13,7 +13,7 @@ playbooks=(host-prep.yml harden.yml monitoring-targets.yml nginx.yml edge.yml)
 cd "$repo/ops/ansible"
 for pb in "${playbooks[@]}"; do
   rc=0
-  /opt/drift/venv/bin/ansible-playbook "$pb" --check --diff >"$out/${pb%.yml}.log" 2>&1 || rc=$?
+  /opt/drift/venv/bin/ansible-playbook "$pb" --limit 'all:!detached' --check --diff >"$out/${pb%.yml}.log" 2>&1 || rc=$?
   # 2 and 4: failed or unreachable hosts, already in the summary
   case "$rc" in 0|2|4) ;; *) echo "$pb did not run (exit $rc)" >&2; exit 1 ;; esac
 done

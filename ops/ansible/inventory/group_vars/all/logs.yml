@@ -1,6 +1,6 @@
 # Central logs. Hosts push to logs_push_port of the monitoring host over TLS with a password;
 # its firewall opens the port to these hosts only. logs-agent.yml runs on the same groups.
-logs_hosts: "{{ groups['validators'] + groups['ml'] + groups['ops'] }}"
+logs_hosts: "{{ (groups['validators'] + groups['ml'] + groups['ops']) | difference(groups['detached']) }}"
 logs_push_port: 3101
 logs_push_user: stand
 logs_store_dir: /srv/logs-store

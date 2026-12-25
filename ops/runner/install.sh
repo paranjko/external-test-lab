@@ -69,7 +69,8 @@ try:
 except FileNotFoundError:
     pass
 def hosts(group):
-    yield from (group.get("hosts") or {}).items()
+    # A second group names a host without its variables.
+    yield from ((name, h) for name, h in (group.get("hosts") or {}).items() if h)
     for child in (group.get("children") or {}).values():
         yield from hosts(child)
 for name, h in sorted(hosts(yaml.safe_load(open(sys.argv[1]))["all"])):
