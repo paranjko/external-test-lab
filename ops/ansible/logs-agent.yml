@@ -1,6 +1,6 @@
 # The same hosts as logs_hosts in inventory/group_vars/all/logs.yml.
 - name: Log agent on the stand hosts
-  hosts: validators:ml:ops
+  hosts: validators:ml:ops:!detached
   become: true
   gather_facts: false
   roles:
