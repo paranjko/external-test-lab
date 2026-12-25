@@ -27,8 +27,12 @@
     host_prep_operator: "{{ ansible_facts.env.SUDO_USER | default('root') }}"
     host_prep_ssh_port: "{{ host_prep_sshd_port.stdout | int }}"
     host_prep_driver_major: "{{ (host_prep_nvidia_smi.stdout_lines | first | default('0')).split('.') | first | int if host_prep_nvidia_smi.rc == 0 else 0 }}"
-    host_prep_monitoring_cidr: "{{ lookup('ansible.builtin.pipe', host_prep_resolve ~ hostvars[host_prep_monitoring_host].public_host) }}/32"
-    host_prep_ml_client_cidr: "{{ (lookup('ansible.builtin.pipe', host_prep_resolve ~ hostvars[ml_for].public_host) ~ '/32') if ml_for is defined else '' }}"
-    host_prep_ml_callback_cidr: ""
+    host_prep_monitoring_cidr: "{{ lookup('ansible.builtin.pipe', host_prep_resolve ~ ' ' ~ hostvars[host_prep_monitoring_host].public_host) }}"
+    host_prep_ml_client_cidr: "{{ lookup('ansible.builtin.pipe', host_prep_resolve ~ ' ' ~ hostvars[ml_for].public_host) if ml_for is defined else '' }}"
+    host_prep_ml_callback_cidr: "{{ lookup('ansible.builtin.pipe', host_prep_resolve ~ ' ' ~ host_prep_ml_hosts | join(' ')) if host_prep_ml_hosts else '' }}"
   vars:
-    host_prep_resolve: "python3 -c 'import socket,sys; print(socket.gethostbyname(sys.argv[1]))' "
+    host_prep_resolve: >-
+      python3 -c 'import socket,sys; print(",".join(socket.gethostbyname(h) + "/32" for h in sys.argv[1:]))'
+    host_prep_ml_hosts: >-
+      {{ groups['ml'] | map('extract', hostvars) | selectattr('ml_for', 'defined')
+         | selectattr('ml_for', 'equalto', inventory_hostname) | map(attribute='public_host') | list }}
