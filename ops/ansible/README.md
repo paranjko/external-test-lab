@@ -19,7 +19,7 @@
 ./run.sh host-prep.yml -l node15 --check --diff  # one host
 ```
 
-`run.sh` builds a pinned Ansible image and uses the caller's SSH config. Host `nodeN` is reached as `gdc-nodeN`. The firewall allows the monitoring host and, on an ML host, its validator; their addresses come from DNS at run time.
+`run.sh` builds a pinned Ansible image and uses the caller's SSH config. Host `nodeN` is reached as `gdc-nodeN`. The firewall allows the monitoring host. `ml_for` in the host list opens the ML ports of an ML host to its validator and the callback port of the validator to that ML host. The addresses come from DNS at run time.
 
 A new NVIDIA driver stops the run: reboot the host and run the playbook again.
 
