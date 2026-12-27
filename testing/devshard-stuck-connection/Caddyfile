@@ -1,0 +1,16 @@
+{
+	auto_https off
+	servers {
+		timeouts {
+			read_body_idle 1s
+		}
+	}
+}
+:8080 {
+	reverse_proxy test:19000 {
+		transport http {
+			keepalive off
+		}
+		flush_interval -1
+	}
+}
