@@ -93,6 +93,12 @@ class ProxyProtocol(unittest.TestCase):
         text = 'reverse_proxy 127.0.0.1:8000 {\n  transport fastcgi {\n  }\n}\n'
         self.assertEqual(self.fix(text), text)
 
+    def test_direct_port_removes_the_proxy_header_and_back(self):
+        plain = str(caddy.caddy_proxy_protocol(DONE, UP, False))
+        self.assertEqual(plain, DONE.replace('        proxy_protocol v2\n', ''))
+        self.assertEqual(str(caddy.caddy_proxy_protocol(plain, UP, False)), plain)
+        self.assertEqual(self.fix(plain), DONE)
+
     def test_other_upstreams_are_left_alone(self):
         text = 'reverse_proxy 127.0.0.1:80001 {\n  flush_interval -1\n}\n'
         self.assertEqual(self.fix(text), text)

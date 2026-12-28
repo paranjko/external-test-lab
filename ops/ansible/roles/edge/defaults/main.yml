@@ -1,4 +1,5 @@
 edge_upstream: 127.0.0.1:8000
+edge_direct_port: "{{ direct_port | default('') }}"
 # Where a validator without Caddy gets one.
 edge_caddy_dir: /srv/edge
 edge_caddy_name: edge-caddy

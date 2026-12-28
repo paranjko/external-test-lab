@@ -39,7 +39,7 @@ install_ipv4() {
   iptables -w -t mangle -A "$CHAIN" -p tcp --dport "$SSH_PORT" -j ACCEPT
 
   if [[ "$ROLE" == network-gpu || "$ROLE" == network-only ]]; then
-    iptables -w -t mangle -A "$CHAIN" -p tcp -m multiport --dports 80,443,5000 -j ACCEPT
+    iptables -w -t mangle -A "$CHAIN" -p tcp -m multiport --dports 80,443,5000{{ ',' ~ direct_port if direct_port is defined else '' }} -j ACCEPT
     iptables -w -t mangle -A "$CHAIN" -p udp --dport 443 -j ACCEPT
   fi
   if [[ "${GATEWAY_SERVICES:-false}" == true ]]; then
@@ -84,7 +84,7 @@ install_ipv6() {
   ip6tables -w -t mangle -A "$CHAIN" -p ipv6-icmp -j ACCEPT
   ip6tables -w -t mangle -A "$CHAIN" -p tcp --dport "$SSH_PORT" -j ACCEPT
   if [[ "$ROLE" == network-gpu || "$ROLE" == network-only ]]; then
-    ip6tables -w -t mangle -A "$CHAIN" -p tcp -m multiport --dports 80,443,5000 -j ACCEPT
+    ip6tables -w -t mangle -A "$CHAIN" -p tcp -m multiport --dports 80,443,5000{{ ',' ~ direct_port if direct_port is defined else '' }} -j ACCEPT
     ip6tables -w -t mangle -A "$CHAIN" -p udp --dport 443 -j ACCEPT
   fi
   if [[ "${GATEWAY_SERVICES:-false}" == true ]]; then

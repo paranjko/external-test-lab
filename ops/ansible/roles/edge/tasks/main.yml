@@ -124,8 +124,12 @@
 
 - name: Choose the env files to set
   ansible.builtin.set_fact:
-    edge_env_regexp: '^(export\s+)?PROXY_ROUTER_PROXY_PROTOCOL_FROM='
+    # A direct port gets the host's own requests from the gateway address too, without a PROXY header.
+    edge_want: "{{ {'PROXY_ROUTER_PROXY_PROTOCOL_FROM': '', 'API_PORT': edge_direct_port | string}
+      if edge_direct_port else {'PROXY_ROUTER_PROXY_PROTOCOL_FROM': edge_trusted} }}"
     edge_env_targets: "{{ edge_env_files.results | selectattr('content', 'defined') | list }}"
+    edge_api_port: "{{ edge_env_files.results[0].content | default('') | b64decode
+      | regex_findall('(?m)^(?:export\\s+)?API_PORT=(.*)$') | first | default('') }}"
 
 - name: Install Caddy on a validator without one
   ansible.builtin.include_tasks: install.yml
@@ -153,7 +157,7 @@
   ansible.builtin.set_fact:
     edge_caddyfile: "{{ edge_caddyfile_path.stdout }}"
     edge_caddyfile_old: "{{ edge_caddyfile_raw.content | b64decode }}"
-    edge_caddyfile_new: "{{ edge_caddyfile_raw.content | b64decode | caddy_proxy_protocol(edge_upstream) }}"
+    edge_caddyfile_new: "{{ edge_caddyfile_raw.content | b64decode | caddy_proxy_protocol(edge_upstream, not edge_direct_port) }}"
     edge_caddy_admin: "{{ edge_caddyfile_raw.content | b64decode | regex_search('(?m)^\\s*admin\\s+(\\S+)', '\\1')
       | default(['localhost:2019'], true) | first }}"
 
@@ -191,12 +195,12 @@
     edge_caddy_new_json: "{{ edge_caddy_adapted.results[1].stdout | from_json | caddy_drop_hide }}"
   no_log: true
 
-- name: Caddy runs the Caddyfile on disk, and every route to the proxy-router sends PROXY protocol v2 without keep-alive
+- name: Caddy runs the Caddyfile on disk, and every route to the proxy-router matches what it expects, without keep-alive
   ansible.builtin.assert:
     that:
       - edge_caddy_running_json == edge_caddy_old_json
       - edge_routes | length > 0
-      - edge_routes | rejectattr('proxy_protocol', 'equalto', 'v2') | list | length == 0
+      - edge_routes | rejectattr('proxy_protocol', 'equalto', none if edge_direct_port else 'v2') | list | length == 0
       - edge_routes | rejectattr('keepalive_off') | list | length == 0
     fail_msg: >-
       {{ 'Caddy runs a config that is not ' ~ edge_caddyfile ~ '; bring them together by hand first. '
@@ -207,7 +211,8 @@
 
 - name: Decide what restarts
   ansible.builtin.set_fact:
-    edge_recreate_proxy: "{{ edge_proxy_from != edge_trusted }}"
+    edge_recreate_proxy: "{{ edge_proxy_from != edge_want.PROXY_ROUTER_PROXY_PROTOCOL_FROM
+      or edge_api_port != edge_want.API_PORT | default(edge_api_port) }}"
     # A Caddyfile replaced instead of rewritten leaves the container on the old copy, which a restart would load.
     edge_recreate_caddy: "{{ (edge_caddy_mounted.stdout.split() | first) != (edge_caddyfile_old | hash('sha1')) }}"
     edge_reload_caddy: "{{ edge_caddy_new_json != edge_caddy_old_json }}"
@@ -261,7 +266,7 @@
   ansible.builtin.debug:
     msg: >-
       recreate {{ edge_proxy }}: {{ edge_recreate_proxy }}
-      (PROXY_ROUTER_PROXY_PROTOCOL_FROM '{{ edge_proxy_from }}' -> '{{ edge_trusted }}');
+      (PROXY_ROUTER_PROXY_PROTOCOL_FROM '{{ edge_proxy_from }}', API_PORT '{{ edge_api_port }}' -> {{ edge_want }});
       recreate {{ edge_caddy }} on the current Caddyfile: {{ edge_recreate_caddy }};
       reload {{ edge_caddy }}: {{ edge_reload_caddy and not edge_recreate_caddy }}
   changed_when: ansible_check_mode and (edge_recreate_proxy or edge_recreate_caddy or edge_reload_caddy)
@@ -270,17 +275,18 @@
   ansible.builtin.include_tasks: phase.yml
   when: edge_recreate_proxy or edge_recreate_caddy or edge_reload_caddy
 
-- name: Trust PROXY protocol from the project network gateway
+- name: Preview the proxy-router settings
   ansible.builtin.lineinfile:
-    path: "{{ edge_dir }}/{{ item.item }}"
+    path: "{{ edge_dir }}/{{ item[0].item }}"
     regexp: "{{ edge_env_regexp }}"
-    line: "{{ 'export ' if edge_env is search('(?m)^export ') else '' }}PROXY_ROUTER_PROXY_PROTOCOL_FROM={{ edge_trusted }}"
-  loop: "{{ edge_env_targets }}"
+    line: "{{ 'export ' if edge_env is search('(?m)^export ') else '' }}{{ item[1].key }}={{ item[1].value }}"
+  loop: "{{ edge_env_targets | product(edge_want | dict2items) | list }}"
   loop_control:
-    label: "{{ item.item }}"
+    label: "{{ item[0].item }} {{ item[1].key }}"
   vars:
-    edge_env: "{{ item.content | b64decode }}"
-  when: item.item == 'config.env' or edge_env is search('(?m)^(export\s+)?PROXY_ROUTER_PROXY_PROTOCOL_FROM=')
+    edge_env: "{{ item[0].content | b64decode }}"
+    edge_env_regexp: "^(export\\s+)?{{ item[1].key }}="
+  when: item[0].item == 'config.env' or edge_env is search('(?m)' ~ edge_env_regexp)
   check_mode: true
   # env files hold secrets: the change is shown in "Show what restarts", not as a diff
   diff: false
@@ -298,18 +304,19 @@
 - name: Apply the change
   when: not ansible_check_mode
   block:
-    - name: Set PROXY_ROUTER_PROXY_PROTOCOL_FROM in the env files
+    - name: Set the proxy-router settings in the env files
       ansible.builtin.lineinfile:
-        path: "{{ edge_dir }}/{{ item.item }}"
+        path: "{{ edge_dir }}/{{ item[0].item }}"
         regexp: "{{ edge_env_regexp }}"
-        line: "{{ 'export ' if edge_env is search('(?m)^export ') else '' }}PROXY_ROUTER_PROXY_PROTOCOL_FROM={{ edge_trusted }}"
+        line: "{{ 'export ' if edge_env is search('(?m)^export ') else '' }}{{ item[1].key }}={{ item[1].value }}"
         backup: true
-      loop: "{{ edge_env_targets }}"
+      loop: "{{ edge_env_targets | product(edge_want | dict2items) | list }}"
       loop_control:
-        label: "{{ item.item }}"
+        label: "{{ item[0].item }} {{ item[1].key }}"
       vars:
-        edge_env: "{{ item.content | b64decode }}"
-      when: item.item == 'config.env' or edge_env is search('(?m)^(export\s+)?PROXY_ROUTER_PROXY_PROTOCOL_FROM=')
+        edge_env: "{{ item[0].content | b64decode }}"
+        edge_env_regexp: "^(export\\s+)?{{ item[1].key }}="
+      when: item[0].item == 'config.env' or edge_env is search('(?m)' ~ edge_env_regexp)
       diff: false
       register: edge_env_set
 
@@ -371,10 +378,10 @@
       register: edge_caddy_mounted_after
       changed_when: false
 
-    - name: The proxy-router trusts the gateway, and Caddy runs and mounts the new Caddyfile
+    - name: The proxy-router took its settings, and Caddy runs and mounts the new Caddyfile
       ansible.builtin.assert:
         that:
-          - ('PROXY_ROUTER_PROXY_PROTOCOL_FROM=' ~ edge_trusted) in (edge_proxy_env_after.stdout | from_json)
+          - ('PROXY_ROUTER_PROXY_PROTOCOL_FROM=' ~ edge_want.PROXY_ROUTER_PROXY_PROTOCOL_FROM) in (edge_proxy_env_after.stdout | from_json)
           - (edge_caddy_running_after.content | from_json | caddy_drop_hide) == edge_caddy_new_json
           - (edge_caddy_mounted_after.stdout.split() | first) == (edge_caddyfile_new | hash('sha1'))
         fail_msg: the proxy-router or Caddy did not take the change
@@ -391,12 +398,24 @@
       delay: 3
       changed_when: false
 
+    # The public address from a container of the project takes the same path as the host's own DevShard.
+    - name: The participant answers on the direct port
+      ansible.builtin.command: >-
+        docker exec {{ edge_proxy }} /bin/busybox wget -q -T 10 -O /dev/null
+        http://{{ public_host }}:{{ edge_direct_port }}{{ edge_smoke_path }}
+      when: edge_direct_port | string | length > 0
+      register: edge_direct_smoke
+      until: edge_direct_smoke.rc == 0
+      retries: 10
+      delay: 3
+      changed_when: false
+
   rescue:
     - name: Roll back the env files
-      ansible.builtin.command: cp -p {{ item.backup | quote }} {{ (edge_dir ~ '/' ~ item.item.item) | quote }}
-      loop: "{{ (edge_env_set.results | default([])) | selectattr('backup', 'defined') | selectattr('backup') | list }}"
+      ansible.builtin.command: cp -p {{ item.backup | quote }} {{ (edge_dir ~ '/' ~ item.item[0].item) | quote }}
+      loop: "{{ (edge_env_set.results | default([])) | selectattr('backup', 'defined') | selectattr('backup') | reverse | list }}"
       loop_control:
-        label: "{{ item.item.item }}"
+        label: "{{ item.item[0].item }}"
       changed_when: true
 
     - name: Roll back the Caddyfile in place

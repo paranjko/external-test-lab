@@ -7,7 +7,7 @@
 | `epoch-watch.yml` | installs the [epoch watch](../../testing/epoch-watch) and its timer on the monitoring host, and its read-only SSH key on the hosts with a gateway |
 | `monitoring-targets.yml` | writes the Prometheus target files on the monitoring host from the host list |
 | `nginx.yml` | sets the ML proxy image from `versions.yml` on validator and ML hosts and recreates only that container |
-| `edge.yml` | on validators published over https: Caddy sends PROXY protocol to the proxy-router, which trusts it from the Docker network gateway; starts Caddy where none runs; restarts only in the Inference phase |
+| `edge.yml` | on validators published over https: Caddy sends PROXY protocol to the proxy-router, which trusts it from the Docker network gateway; starts Caddy where none runs; on a host with `direct_port` the proxy-router also listens on that public port and expects no PROXY protocol; restarts only in the Inference phase |
 | `host-prep.yml` | prepares a host: Docker, NVIDIA driver and container toolkit on GPU roles, firewall |
 | `harden.yml` | on every host: SSH by key only, fail2ban; then checks the settings in force; a new host gets it after `host-prep.yml` |
 | `logs-store.yml` | on the monitoring host: Loki keeps 7 days of logs for the internal Grafana; a TLS push port with a password, open to the stand hosts only |
