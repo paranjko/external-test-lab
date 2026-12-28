@@ -1,0 +1,105 @@
+# The Caddy that install.yml started follows caddy_image; the Caddy of a compose project keeps its own image.
+- name: Read the Caddy container
+  ansible.builtin.command: docker inspect {{ edge_caddy }}
+  register: edge_update_inspect
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Compare the Caddy image
+  ansible.builtin.set_fact:
+    edge_update_from: "{{ edge_running.Config.Image }}"
+    edge_update_needed: "{{ edge_running.Config.Image != caddy_image and 'com.docker.compose.project' not in edge_running.Config.Labels }}"
+    edge_update_as_installed: >-
+      {{ edge_running.Name == '/' ~ edge_caddy_name
+      and edge_running.HostConfig.NetworkMode == 'host'
+      and edge_running.HostConfig.RestartPolicy.Name == 'unless-stopped'
+      and edge_running.HostConfig.Binds | sort == edge_caddy_volumes | sort
+      and edge_running.Config.Cmd == edge_caddy_command.split() }}
+  vars:
+    edge_running: "{{ edge_update_inspect.stdout | from_json | first }}"
+
+- name: Look for a Caddy that an earlier update left behind
+  ansible.builtin.command: docker ps -a -q --filter name=^{{ edge_caddy_name }}-old$
+  register: edge_update_left
+  changed_when: false
+  check_mode: false
+
+- name: A new container differs from the running Caddy in the image only
+  ansible.builtin.assert:
+    that:
+      - edge_update_as_installed | bool
+      - edge_update_left.stdout | length == 0
+    fail_msg: "{{ edge_caddy }} was not started by this role, or a container {{ edge_caddy_name }}-old exists: update it by hand"
+    quiet: true
+  when: edge_update_needed | bool
+
+- name: Show the Caddy update
+  ansible.builtin.debug:
+    msg: "{{ (edge_caddy ~ ': ' ~ edge_update_from ~ ' -> ' ~ caddy_image) if edge_update_needed | bool else (edge_caddy ~ ' stays on ' ~ edge_update_from) }}"
+  changed_when: ansible_check_mode and edge_update_needed | bool
+
+- name: Restart only in the Inference phase
+  ansible.builtin.include_tasks: phase.yml
+  when: edge_update_needed | bool
+
+- name: Update Caddy
+  when: edge_update_needed | bool and not ansible_check_mode
+  block:
+    - name: Pull the new image
+      ansible.builtin.command: docker pull -q {{ caddy_image }}
+      changed_when: true
+
+    - name: The new version accepts the Caddyfile
+      ansible.builtin.command: docker run --rm -i {{ caddy_image }} caddy adapt --config /dev/stdin --adapter caddyfile
+      args:
+        stdin: "{{ edge_caddyfile_new }}"
+        stdin_add_newline: false
+      changed_when: false
+      no_log: true
+
+    # The host does not answer over https for the seconds between the stop and the start.
+    - name: Replace the container
+      block:
+        - name: Set the running Caddy aside
+          ansible.builtin.command: docker rename {{ edge_caddy_name }} {{ edge_caddy_name }}-old
+          changed_when: true
+
+        - name: Stop it
+          ansible.builtin.command: docker stop -t 5 {{ edge_caddy_name }}-old
+          changed_when: true
+
+        - name: Start the new Caddy
+          ansible.builtin.command: "{{ edge_caddy_run }}"
+          changed_when: true
+
+        - name: The participant answers through the new Caddy  # noqa: command-instead-of-module
+          ansible.builtin.command: >-
+            curl -sS -m 5 -o /dev/null -w '%{http_code}' --resolve {{ public_host }}:443:127.0.0.1
+            https://{{ public_host }}{{ edge_smoke_path }}
+          register: edge_update_smoke
+          until: edge_update_smoke.stdout == '200'
+          retries: 15
+          delay: 2
+          changed_when: false
+
+        - name: Remove the old Caddy
+          ansible.builtin.command: docker rm {{ edge_caddy_name }}-old
+          changed_when: true
+
+      rescue:
+        - name: Put the old Caddy back
+          ansible.builtin.shell: |
+            set -eu
+            if docker inspect {{ edge_caddy_name }}-old >/dev/null 2>&1; then
+              docker rm -f {{ edge_caddy_name }} >/dev/null 2>&1 || true
+              docker rename {{ edge_caddy_name }}-old {{ edge_caddy_name }}
+            fi
+            docker start {{ edge_caddy_name }}
+          changed_when: true
+
+        - name: Stop after the rollback
+          ansible.builtin.fail:
+            msg: >-
+              "{{ ansible_failed_task.name }}" failed: {{ ansible_failed_result.msg | default('', true) }}
+              {{ ansible_failed_result.stderr | default('', true) }}. {{ edge_caddy_name }} runs {{ edge_update_from }} again.

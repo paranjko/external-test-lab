@@ -13,12 +13,15 @@
   delay: 10
   check_mode: false
 
-- name: Restart only in the Inference phase, well before the next PoC
+- name: Restart only in the Inference phase, outside a confirmation PoC and well before the next PoC
   ansible.builtin.assert:
     that:
       - edge_epoch.json.phase == 'Inference'
+      - not edge_epoch.json.is_confirmation_poc_active | default(false)
       - edge_blocks_left | int >= edge_min_blocks_before_poc
-    fail_msg: "phase {{ edge_epoch.json.phase }}, {{ edge_blocks_left }} blocks to the next PoC"
+    fail_msg: >-
+      phase {{ edge_epoch.json.phase }}, {{ edge_blocks_left }} blocks to the next PoC,
+      confirmation PoC active: {{ edge_epoch.json.is_confirmation_poc_active | default(false) }}
     success_msg: "phase {{ edge_epoch.json.phase }}, {{ edge_blocks_left }} blocks to the next PoC"
   vars:
     edge_blocks_left: "{{ edge_epoch.json.epoch_stages.next_poc_start | int - edge_epoch.json.block_height | int }}"

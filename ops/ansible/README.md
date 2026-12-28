@@ -23,4 +23,6 @@
 
 A new NVIDIA driver stops the run: reboot the host and run the playbook again.
 
+`edge.yml` replaces the Caddy it started when `caddy_image` in `versions.yml` changes; run it one host at a time with `-l`.
+
 `-e logs_remove=true` takes the log store or agent away, `-e logs_remove_data=true` also the stored logs, the push password and the CA. `tests/test-logs-local.sh` checks the log pipeline in local Docker.
