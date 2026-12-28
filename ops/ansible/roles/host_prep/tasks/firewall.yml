@@ -36,7 +36,7 @@
   when: host_prep_ufw.stat.exists
 
 - name: Firewall scripts
-  ansible.builtin.copy:
+  ansible.builtin.template:
     src: "{{ item }}.sh"
     dest: /usr/local/sbin/{{ item }}
     mode: "0755"

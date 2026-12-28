@@ -41,31 +41,34 @@ def _unit(indent):
     return '\t' if '\t' in indent else '  '
 
 
-def _transport_block(inner, unit):
-    return [inner + 'transport http {',
-            inner + unit + 'proxy_protocol v2',
-            inner + unit + 'keepalive off',
-            inner + '}']
+def _want(send):
+    return {'proxy_protocol': 'proxy_protocol v2' if send else None, 'keepalive': 'keepalive off'}
 
 
-def _fix_transport(body, inner, unit):
-    """Ensure proxy_protocol v2 and keepalive off inside a transport http block body."""
-    want = {'proxy_protocol': 'proxy_protocol v2', 'keepalive': 'keepalive off'}
+def _transport_block(inner, unit, send):
+    return [inner + 'transport http {'] + [inner + unit + v for v in _want(send).values() if v] + [inner + '}']
+
+
+def _fix_transport(body, inner, unit, send):
+    """Ensure keepalive off, and proxy_protocol v2 or none, inside a transport http block body."""
+    want = _want(send)
     out, depth = [], 0
     for line in body:
         key = _code(line).split()[0] if _code(line).strip() else ''
         if depth == 0 and key in want:
-            out.append(_indent(line) + want.pop(key))
+            value = want.pop(key)
+            if value:
+                out.append(_indent(line) + value)
         else:
             out.append(line)
         if _opens(line):
             depth += 1
         elif _closes(line):
             depth -= 1
-    return [inner + unit + v for v in want.values()] + out
+    return [inner + unit + v for v in want.values() if v] + out
 
 
-def _fix_proxy(body, indent):
+def _fix_proxy(body, indent, send):
     """Body of a reverse_proxy block: add or fix its transport http block."""
     first = next((l for l in body if l.strip()), None)
     inner = _indent(first) if first is not None and len(_indent(first)) > len(indent) else indent + _unit(indent)
@@ -77,18 +80,18 @@ def _fix_proxy(body, indent):
             if m.group(1) != 'http':
                 return body
             if not m.group(2):
-                return body[:i] + _transport_block(_indent(line), unit) + body[i + 1:]
+                return body[:i] + _transport_block(_indent(line), unit, send) + body[i + 1:]
             end = _block_end(body, i)
-            return body[:i + 1] + _fix_transport(body[i + 1:end], _indent(line), unit) + body[end:]
+            return body[:i + 1] + _fix_transport(body[i + 1:end], _indent(line), unit, send) + body[end:]
         if _opens(line):
             depth += 1
         elif _closes(line):
             depth -= 1
-    return _transport_block(inner, unit) + body
+    return _transport_block(inner, unit, send) + body
 
 
-def caddy_proxy_protocol(text, upstream):
-    """Make every reverse_proxy to upstream send PROXY protocol v2 on a new connection per request."""
+def caddy_proxy_protocol(text, upstream, send=True):
+    """Make every reverse_proxy to upstream use a new connection per request, with PROXY protocol v2 if send."""
     head = re.compile(r'^(\s*)reverse_proxy\s+' + re.escape(upstream) + r'\s*(\{)?$')
     lines = str(text).split('\n')
     out, i = [], 0
@@ -101,13 +104,13 @@ def caddy_proxy_protocol(text, upstream):
         indent = m.group(1)
         if not m.group(2):
             out.append('%sreverse_proxy %s {' % (indent, upstream))
-            out += _transport_block(indent + _unit(indent), _unit(indent))
+            out += _transport_block(indent + _unit(indent), _unit(indent), send)
             out.append(indent + '}')
             i += 1
             continue
         end = _block_end(lines, i)
         out.append(lines[i])
-        out += _fix_proxy(lines[i + 1:end], indent)
+        out += _fix_proxy(lines[i + 1:end], indent, send)
         out.append(lines[end])
         i = end + 1
     return wrap_var('\n'.join(out))
