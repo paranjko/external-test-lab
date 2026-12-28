@@ -437,3 +437,6 @@
           "{{ ansible_failed_task.name }}" failed: {{ ansible_failed_result.msg | default('', true)
           or 'got ' ~ (ansible_failed_result.stdout | default('nothing')) }}.
           The env files, the Caddyfile, the proxy-router and Caddy are back as they were before this run.
+
+- name: Update Caddy
+  ansible.builtin.include_tasks: update.yml

@@ -26,8 +26,9 @@ models:
 nginx_image: nginx:1.30.8@sha256:755983e0e0e568e4c86297cc91485d7a6f9fb73e42d8a19cdba3eac9e8b8cfc9
 
 # Caddy in front of the proxy-router on validators published over https.
-# edge.yml starts it only where no Caddy runs: node2, node8 and node11 keep their caddy:2.11.4-alpine.
-caddy_image: caddy:2.11.7-alpine@sha256:e70b164da81ef698b3ad19af799ea6086ce6d9e48ed4079eb9fe26f6fbf14ee5
+# edge.yml starts it where no Caddy runs and updates it there: node2, node8 and node11 keep the caddy:2.11.4-alpine of their compose projects.
+# 2.11.7 keeps a connection open after a stalled request body and answers 499 on it from then on (#440).
+caddy_image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
 
 # Central logs: Loki on the monitoring host, Alloy on the other hosts.
 loki_image: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e

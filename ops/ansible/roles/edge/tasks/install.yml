@@ -108,11 +108,7 @@
       changed_when: true
 
     - name: Start Caddy
-      ansible.builtin.command: >-
-        docker run -d --name {{ edge_caddy_name }} --restart unless-stopped --network host
-        -v {{ edge_caddyfile }}:/etc/caddy/Caddyfile:ro
-        -v {{ edge_caddy_dir }}/data:/data -v {{ edge_caddy_dir }}/config:/config
-        {{ caddy_image }} caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+      ansible.builtin.command: "{{ edge_caddy_run }}"
       register: edge_install_started
       changed_when: true
 

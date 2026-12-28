@@ -2,6 +2,14 @@ edge_upstream: 127.0.0.1:8000
 # Where a validator without Caddy gets one.
 edge_caddy_dir: /srv/edge
 edge_caddy_name: edge-caddy
+edge_caddy_volumes:
+  - "{{ edge_caddy_dir }}/Caddyfile:/etc/caddy/Caddyfile:ro"
+  - "{{ edge_caddy_dir }}/data:/data"
+  - "{{ edge_caddy_dir }}/config:/config"
+edge_caddy_command: caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+edge_caddy_run: >-
+  docker run -d --name {{ edge_caddy_name }} --restart unless-stopped --network host
+  -v {{ edge_caddy_volumes | join(' -v ') }} {{ caddy_image }} {{ edge_caddy_command }}
 # Closed chain endpoints answer 404, so those hosts are checked on the API.
 edge_smoke_path: "{{ '/chain-rpc/status' if (chain_public | default(true)) else '/v1/epochs/latest' }}"
 edge_epoch_url: "https://{{ public_host }}/v1/epochs/latest"
