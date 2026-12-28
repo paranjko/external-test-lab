@@ -1,0 +1,16 @@
+services:
+  caddy:
+    image: ${CADDY_IMAGE:-caddy:2.11.7-alpine}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+  test:
+    image: golang:1.25.9
+    depends_on: [caddy]
+    working_dir: /src/devshard
+    environment:
+      CGO_ENABLED: "0"
+      STUCK_CONN_CADDY: caddy:8080
+      STUCK_CONN_LISTEN: 0.0.0.0:19000
+    volumes:
+      - ${GONKA_DIR:-../../gonka}:/src
+    command: go test -tags devshard_test ./transport/ -run ^TestPeerConn_AttachAfterANetworkStallBehindCaddy$$ -count=1 -v

@@ -8,6 +8,7 @@ The test methodology in force is in [methodology](methodology). The other folder
 | [baseline](baseline) | Load in fixed rate steps through a gateway, samplers of vLLM and DevShard, summary tables, results | [defect hunting](methodology/defect-hunting.md), steps 2 and 3 |
 | [build-compare](build-compare) | Two samples of one stand in one report | [defect hunting](methodology/defect-hunting.md), step 6 |
 | [build-intake](build-intake) | What a gateway or DevShard build came with, read before its test | [gateway](methodology/gateway.md), step 1 |
+| [devshard-stuck-connection](devshard-stuck-connection) | Go test: DevShard opens a new connection to a host when the old one only refuses | not mentioned |
 | [devshard-v6-load](devshard-v6-load) | Load scenarios for a live stand and for local mocks, the constant stand load | [gateway](methodology/gateway.md), steps 5 to 7; [DevShard](methodology/devshard.md), step 6; [defect hunting](methodology/defect-hunting.md), step 2 |
 | [devshard-v6-restart](devshard-v6-restart) | Go test: a host keeps its slots of an open escrow after a restart | not mentioned |
 | [dishonest-host](dishonest-host) | Proxy that spoils the answers of one host by scenario | [defect hunting](methodology/defect-hunting.md), step 3 |
