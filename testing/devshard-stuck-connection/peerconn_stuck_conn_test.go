@@ -81,6 +81,13 @@ func TestPeerConn_AttachAfterANetworkStallBehindCaddy(t *testing.T) {
 	srv := &httptest.Server{Listener: ln, Config: &http.Server{Handler: host}}
 	srv.Start()
 	t.Cleanup(srv.Close)
+	require.Eventually(t, func() bool {
+		resp, err := http.Get("http://" + caddy)
+		if err != nil {
+			return false
+		}
+		return resp.Body.Close() == nil
+	}, 30*time.Second, 100*time.Millisecond, "Caddy does not answer")
 
 	var conns, none atomic.Int64
 	relay, err := net.Listen("tcp", "127.0.0.1:0")
@@ -92,10 +99,11 @@ func TestPeerConn_AttachAfterANetworkStallBehindCaddy(t *testing.T) {
 			if err != nil {
 				return
 			}
-			go relayWithStall(c, caddy, conns.Add(1) == 1, 2500*time.Millisecond)
+			go relayWithStall(c, caddy, &conns, 2500*time.Millisecond)
 		}
 	}()
 	requireAttached(t, "http://"+relay.Addr().String(), hostAddr, &conns, &none)
+	require.Greater(t, conns.Load(), int64(1), "the session came up on the connection with the held body: Caddy did not time out on it")
 }
 
 func stuckConnHost(t *testing.T) (string, http.Handler) {
@@ -126,7 +134,9 @@ func requireAttached(t *testing.T, url, hostAddr string, conns, refused *atomic.
 	require.True(t, pc.Ready(), "the peer still has no session: every attach went to the connection that refuses them")
 }
 
-func relayWithStall(client net.Conn, target string, stall bool, d time.Duration) {
+// relayWithStall counts the connections that carried a request to target and
+// holds the body of the first request.
+func relayWithStall(client net.Conn, target string, conns *atomic.Int64, d time.Duration) {
 	defer client.Close()
 	up, err := net.Dial("tcp", target)
 	if err != nil {
@@ -138,16 +148,18 @@ func relayWithStall(client net.Conn, target string, stall bool, d time.Duration)
 		_ = client.Close()
 	}()
 	in := bufio.NewReader(client)
-	if stall {
-		var head []byte
-		for !bytes.HasSuffix(head, []byte("\r\n\r\n")) {
-			line, err := in.ReadBytes('\n')
-			if err != nil {
-				return
-			}
-			head = append(head, line...)
+	var head []byte
+	for !bytes.HasSuffix(head, []byte("\r\n\r\n")) {
+		line, err := in.ReadBytes('\n')
+		if err != nil {
+			return
 		}
-		_, _ = up.Write(head)
+		head = append(head, line...)
+	}
+	if _, err := up.Write(head); err != nil {
+		return
+	}
+	if conns.Add(1) == 1 {
 		time.Sleep(d)
 	}
 	_, _ = io.Copy(up, in)
