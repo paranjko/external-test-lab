@@ -3,6 +3,7 @@
 package transport_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"io"
@@ -136,16 +137,18 @@ func relayWithStall(client net.Conn, target string, stall bool, d time.Duration)
 		_, _ = io.Copy(client, up)
 		_ = client.Close()
 	}()
+	in := bufio.NewReader(client)
 	if stall {
-		buf := make([]byte, 64<<10)
-		n, err := client.Read(buf)
-		if err != nil {
-			return
+		var head []byte
+		for !bytes.HasSuffix(head, []byte("\r\n\r\n")) {
+			line, err := in.ReadBytes('\n')
+			if err != nil {
+				return
+			}
+			head = append(head, line...)
 		}
-		head := bytes.Index(buf[:n], []byte("\r\n\r\n")) + 4
-		_, _ = up.Write(buf[:head])
+		_, _ = up.Write(head)
 		time.Sleep(d)
-		_, _ = up.Write(buf[head:n])
 	}
-	_, _ = io.Copy(up, client)
+	_, _ = io.Copy(up, in)
 }
