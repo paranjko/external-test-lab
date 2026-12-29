@@ -40,3 +40,28 @@ Earlier histories with the same chain ID are not recorded here.
 | 2026-11-16 | node10 retired | #324 |
 | 2026-11-18 | MLNode image `4.0.0-sigma3` on all nine ML nodes | #329 |
 | 2026-11-19 | Proposal 21: register Qwen3-8B and move the 7B target weight share to it; Qwen2.5-7B stays registered | #336 |
+| 2026-11-19 | Qwen3-8B replaces Qwen2.5-7B on all five ML nodes that served it | DevNet needs a model with reasoning output, as on Mainnet, #336 |
+| 2026-11-19 | Proposals 22, 23: delegation `v_min` 0 for one epoch, then back to 2 | the Qwen3-8B group had no confirmed weight and could not become eligible, #336 |
+| 2026-11-19 | Proposal 24: `v_min` 0, confirmation PoC paused | with both on, a group of new members never gets confirmed weight, #336 |
+| 2026-11-20 | Proposal 25: Qwen3-8B becomes the initial delegation model | no hosts were left on Qwen2.5-7B and total weight shrank every epoch, #336 |
+| 2026-11-20 | Proposal 26: register Qwen3-4B-Thinking-2507 and move the Qwen3-4B-Instruct-2507 target weight share to it | #344 |
+| 2026-11-20 | Qwen3-4B-Thinking-2507 replaces Qwen3-4B-Instruct-2507 on all four ML nodes that served it | to check the gateway functions for reasoning models, #344 |
+| 2026-11-20 | Proposal 27: `v_min` back to 2, confirmation PoC restored | both new model groups hold confirmed weight, #336 |
+| 2026-11-21 | Proposal 28: `v_min` 0, confirmation PoC paused | the Qwen3-4B-Thinking-2507 group lost its weight when one of its hosts lost its network at PoC, #345 |
+| 2026-11-21 | Proposal 29: node2 becomes a PoC guardian | the only guardian that checks Qwen3-4B-Thinking-2507 was offline, #346 |
+| 2026-12-01 | ML proxy nginx to 1.30.8 | #352 |
+| 2026-12-01 | Proposal 30: replace the node0 gateway escrow creator | the gateway account was replaced, [proposal 30](https://node0.gonka-dev.net/chain-api/cosmos/gov/v1/proposals/30) |
+| 2026-12-02 | node9 and node12 published over https behind Caddy | same setup as the other validators, #358 |
+| 2026-12-02 | node16 joins as a Qwen3-8B validator | #360 |
+| 2026-12-03 | node3 moves from the ML nodes of node0 to a Qwen3-8B validator of its own | node0 restarted vLLM on node3 when health checks over the network timed out, #364 |
+| 2026-12-06 | node17 replaces node16 as a Qwen3-8B validator | the GPU of node16 failed during PoC, #367 |
+| 2026-12-09 | Proposal 31: approve DevShard `v6.1.0-rc3` for v6.1, remove v4.1 and v4.2 | v6.1 test; the old versions had no requests, #382 |
+| 2026-12-10 | Proposal 32: confirmation PoC on | gateway test through confirmation PoC, #391 |
+| 2026-12-12 | Proposal 33: confirmation PoC off | gateway load steps, #396 |
+| 2026-12-15 | Proposal 34: confirmation PoC on | v0.2.17 upgrade test, #405 |
+| 2026-12-15 | Proposal 35: chain and API to v0.2.17 at height 882178 | ahead of the Mainnet upgrade, #405 |
+| 2026-12-16 | MLNode image `4.0.0-sigma5` on all ten ML nodes | the image of the v0.2.17 upgrade, #408 |
+| 2026-12-25 | node5 moves from the ML nodes of node8 to a Qwen3-8B validator of its own | splits the voting share of node8, #437 |
+| 2026-12-28 | Caddy to 2.11.9 on node3, node9 and node17, after node12 on 2026-12-27 | 2.11.7 kept a broken connection open, #440 |
+| 2026-12-28 | node9 takes requests over http on port 8000, without Caddy | the standard install; tests DevShard over HTTP/2, #441 |
+| 2026-12-28 | Proposal 36: regular and confirmation PoC move from prefill to decode | as proposed on Mainnet, #445 |
