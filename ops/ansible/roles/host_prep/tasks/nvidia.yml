@@ -1,3 +1,11 @@
+# An automatic update replaces the driver libraries under the loaded kernel module, or boots a kernel without one.
+- name: No automatic NVIDIA driver and kernel updates
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/52-keep-gpu-driver
+    content: |
+      Unattended-Upgrade::Package-Blacklist { "linux-"; "nvidia-"; "libnvidia-"; "xserver-xorg-video-nvidia"; };
+    mode: "0644"
+
 - name: Select the NVIDIA driver
   ansible.builtin.script: "select-nvidia-driver.sh {{ host_prep_min_driver }}"
   register: host_prep_driver_candidate
