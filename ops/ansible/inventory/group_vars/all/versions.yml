@@ -11,7 +11,7 @@ chain:
     decentralized-api-amd64.zip: cde958ee564c0cce3ec5f3ca113896575589e8ea862a54c80a87a1d037001a78
 
 devshard:
-  approved_versions: [v6, v6.1]
+  approved_versions: [v6.1, v6.2]
   versiond_image: ghcr.io/gonka-ai/versiond:0.2.16-devshard-v6@sha256:6b925dcb29380e35c6149c70d83437a5daf4654f56258ba8cf9f4632ed62ee81
   proxy_router_image: ghcr.io/gonka-ai/proxy-router:0.2.16-devshard-v6@sha256:e2cc592a75d746ec37d888052700bc93b8986e18a14e19da4391d4b685181dda
   proxy_policy_image: ghcr.io/gonka-ai/proxy:0.2.16-devshard-v6@sha256:a8b0a5440f6921e44df236e5a0066451806b3ea9dc616f62b923f7fce321c842
